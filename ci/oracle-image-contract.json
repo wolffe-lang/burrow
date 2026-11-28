@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "identity_domain": "burrow-oracle-image-v1",
+  "identity_inputs": ["recipe_sha256", "apt_snapshot", "platform"],
+  "archive_format": "docker-archive",
+  "image_label": "org.wolffe-lang.burrow.oracle-identity",
+  "cache_directory": "target/oracle-image-cache",
+  "warm_policy": "load-and-verify-without-pull-or-build",
+  "required_rows": [
+    "oracle-image-identity",
+    "oracle-cache-cold",
+    "oracle-cache-warm-offline",
+    "oracle-cache-recipe-change",
+    "oracle-cache-snapshot-change",
+    "oracle-cache-platform-change",
+    "oracle-cache-corrupt-or-wrong-image",
+    "oracle-cache-oracle-digests",
+    "oracle-cache-wiring"
+  ]
+}
