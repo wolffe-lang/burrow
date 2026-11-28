@@ -47,7 +47,7 @@ class Fixture:
         for name in ('tools','ci','home','tmp','.wolf-bin/std','.oracle/openssh-10.0p2/bin','.oracle/openssh-10.0p2/sbin','.oracle/openssh-10.0p2/libexec','.oracle/build/gnupg'):
             (self.root/name).mkdir(parents=True,exist_ok=True)
         for name in ('tools/oracle-assets','tools/oracle-image','tools/in-container','ci/oracle-image-contract.json','ci/oracle-assets-contract.json','ci/oracle.Containerfile','wolf-toolchain.toml','burrow-oracle.toml'):
-            if (ROOT/name).exists(): shutil.copyfile(ROOT/name,self.root/name)
+            if (ROOT/name).exists(): shutil.copy2(ROOT/name,self.root/name)
         tool=tomllib.loads((self.root/'wolf-toolchain.toml').read_text())
         oracle=tomllib.loads((self.root/'burrow-oracle.toml').read_text())['oracle']
         for name in ('wolf','lupin'):
