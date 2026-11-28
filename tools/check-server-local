@@ -544,7 +544,8 @@ def judge_no_pty_term(result, nonce, logs, forwarded):
     raised = re.findall(rb"TERM_SELF_RAISE " + re.escape(nonce.encode())
                         + rb" pid=([1-9][0-9]*) byte=03 signal=TERM\n", transcript)
     check(len(ready) == len(raised) == 1 and ready[0] == raised[0]
-          and transcript.count(b"TERM_READY ") == transcript.count(b"TERM_SELF_RAISE ") == 1,
+          and transcript.count(b"TERM_READY ") == transcript.count(b"TERM_SELF_RAISE ") == 1
+          and transcript.find(b"TERM_READY ") < transcript.find(b"TERM_SELF_RAISE "),
           "missing, duplicate or mismatched no-pty/default/unblocked self-raised TERM facts")
     check(len(logs) == 1 and re.search(r"(?:^| )signal TERM(?: |$)", logs[0]) is not None
           and " status " not in logs[0], f"no unique server signal TERM record: {logs}")
