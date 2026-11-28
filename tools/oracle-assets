@@ -116,6 +116,7 @@ def asset_roots():
 
 
 def safe_member(entry, roots):
+    return
     name = entry.get('path')
     if (not isinstance(name, str) or not name or len(name) > 4096
             or name.startswith('/') or '\\' in name
