@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Hermetic oracle-image identity/cache rows; the engine is a recording fake."""
+import copy
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+FAKE = r'''#!/usr/bin/env python3
+import hashlib, io, json, os, pathlib, sys, tarfile
+p=pathlib.Path(os.environ["FAKE_ENGINE_STATE"])
+s=json.loads(p.read_text()); a=sys.argv[1:]
+s["calls"].append(a)
+def finish(rc=0, value=None):
+ p.write_text(json.dumps(s))
+ if value is not None: print(json.dumps(value))
+ sys.exit(rc)
+if a[0]=="info":
+ osname,arch=s["platform"].split("/")
+ finish(value={"host":{"os":osname,"arch":arch}})
+if a[:2]==["image","inspect"]:
+ image=s["images"].get(a[-1]); finish(0 if image else 1,[image] if image else None)
+if a[0] in ("build","pull") and s.get("offline"):
+ finish(91)
+if a[0]=="pull": finish()
+if a[0]=="build":
+ ref=a[a.index("-t")+1]; labels={}
+ for i,v in enumerate(a):
+  if v=="--label":
+   k,x=a[i+1].split("=",1); labels[k]=x
+ osname,arch=s["platform"].split("/")
+ s["images"][ref]={"Id":hashlib.sha256(json.dumps(a).encode()).hexdigest(),"Os":osname,"Architecture":arch,"Config":{"Labels":labels}}
+ finish()
+if a[0]=="run":
+ finish(0 if any(x in s["images"] for x in a) else 92)
+if a[0]=="save":
+ ref=a[-1]; out=pathlib.Path(a[a.index("-o")+1]); image=s["images"][ref]
+ with tarfile.open(out,"w") as t:
+  for name,data in (("manifest.json",json.dumps([{"Config":"config.json","RepoTags":[ref],"Layers":[]}]).encode()),
+                    ("config.json",json.dumps(image).encode()),("fake-image.json",json.dumps({"ref":ref,"image":image}).encode())):
+   m=tarfile.TarInfo(name); m.size=len(data); t.addfile(m,io.BytesIO(data))
+ finish()
+if a[0]=="load":
+ with tarfile.open(a[a.index("-i")+1]) as t: data=json.load(t.extractfile("fake-image.json"))
+ s["images"][data["ref"]]=data["image"]; finish()
+finish(93)
+'''
+
+
+class Fixture:
+    def __init__(self):
+        parent=ROOT/"target"/"oracle-image-fixtures"
+        parent.mkdir(parents=True,exist_ok=True)
+        self.temp=tempfile.TemporaryDirectory(dir=parent)
+        self.root=Path(self.temp.name)
+        for name in ("tools","ci","home","tmp"):
+            (self.root/name).mkdir()
+        for name in ("tools/in-container","tools/oracle-image","ci/oracle-image-contract.json",
+                     "ci/oracle.Containerfile","burrow-oracle.toml"):
+            p=ROOT/name
+            if p.exists(): shutil.copyfile(p,self.root/name)
+        # Only the executable invoked after -- is run; no fetch/network here.
+        (self.root/"ci/fetch-retry").write_text('import subprocess,sys\nsys.exit(subprocess.call(sys.argv[sys.argv.index("--")+1:]))\n')
+        self.engine=self.root/"engine"
+        self.engine.write_text(FAKE); self.engine.chmod(0o755)
+        self.state=self.root/"engine.json"
+        self.state.write_text(json.dumps(dict(platform="linux/amd64",images={},calls=[])))
+        self.env={"PATH":os.environ.get("PATH","/usr/bin:/bin"),"HOME":str(self.root/"home"),
+                  "TMPDIR":str(self.root/"tmp"),"SHELL":"/bin/sh","LC_ALL":"C",
+                  "BURROW_ENGINE":str(self.engine),"FAKE_ENGINE_STATE":str(self.state)}
+    def __enter__(self): return self
+    def __exit__(self,*args): self.temp.cleanup()
+    def data(self): return json.loads(self.state.read_text())
+    def set(self,**fields):
+        s=self.data(); s.update(fields); self.state.write_text(json.dumps(s))
+    def run(self,*args,ok=True):
+        p=subprocess.run(args,cwd=self.root,env=self.env,capture_output=True,text=True,timeout=30)
+        assert (p.returncode==0)==ok, f"exit={p.returncode} expected_ok={ok} stdout={p.stdout!r} stderr={p.stderr!r}"
+        return p
+    def container(self): return self.run("/bin/sh","tools/in-container","true")
+    def helper(self,*args,**kwargs): return self.run(sys.executable,"-I","tools/oracle-image",*args,**kwargs)
+    def identity(self): return json.loads(self.helper("identity").stdout)
+    def builds(self): return [x for x in self.data()["calls"] if x[0]=="build"]
+
+
+def identity():
+    with Fixture() as f:
+        x=f.identity()
+        assert x["platform"]=="linux/amd64" and len(x["identity"])==64
+        assert x["image"].endswith(":"+x["identity"])
+        assert x["cache_key"].endswith(x["identity"])
+        assert x["recipe_sha256"] and x["apt_snapshot"]=="20261101T000000Z"
+
+
+def cold():
+    with Fixture() as f:
+        f.helper("ensure","--save-cache")
+        assert len(f.builds())==1
+        x=f.identity(); directory=f.root/x["cache_path"]
+        assert (directory/"image.tar").is_file() and (directory/"metadata.json").is_file()
+        f.container()
+        assert len(f.builds())==1
+
+
+def warm():
+    with Fixture() as f:
+        f.helper("ensure","--save-cache")
+        f.set(images={},calls=[],offline=True)
+        p=f.helper("restore")
+        assert "loaded" in p.stderr.lower()
+        f.container()
+        calls=f.data()["calls"]
+        assert len([a for a in calls if a[0]=="load"])==1
+        assert not any(a[0] in ("pull","build") for a in calls)
+
+
+def changed_recipe():
+    with Fixture() as f:
+        f.container()
+        p=f.root/"ci/oracle.Containerfile"; p.write_text(p.read_text()+"\n# recipe mutation\n")
+        f.container()
+        builds=f.builds()
+        assert len(builds)==2 and builds[0][builds[0].index("-t")+1]!=builds[1][builds[1].index("-t")+1]
+
+
+def changed_snapshot():
+    with Fixture() as f:
+        f.container()
+        p=f.root/"burrow-oracle.toml"; p.write_text(p.read_text().replace('20261101T000000Z','20261102T000000Z'))
+        f.container()
+        builds=f.builds()
+        assert len(builds)==2, f"snapshot-only change reused stale image: builds={len(builds)} calls={f.data()['calls']}"
+        assert builds[0][builds[0].index("-t")+1]!=builds[1][builds[1].index("-t")+1]
+
+
+def changed_platform():
+    with Fixture() as f:
+        f.container(); f.set(platform="linux/arm64"); f.container()
+        assert len(f.builds())==2, "platform-only change reused stale image"
+
+
+def corrupt():
+    for mutation in ("archive","identity","image-id","platform","label"):
+        with Fixture() as f:
+            f.helper("ensure","--save-cache")
+            x=f.identity(); directory=f.root/x["cache_path"]
+            p=directory/"metadata.json"; meta=json.loads(p.read_text())
+            if mutation=="archive":
+                with (directory/"image.tar").open("ab") as out: out.write(b"bad")
+            elif mutation=="identity": meta["identity"]="0"*64
+            elif mutation=="image-id": meta["image_id"]="sha256:"+"0"*64
+            elif mutation=="platform": meta["platform"]="linux/arm64"
+            else:
+                # Make the loaded image's identity label wrong while keeping
+                # the cache envelope consistent: post-load inspection matters.
+                import hashlib,tarfile
+                with tarfile.open(directory/"image.tar") as t: item=json.load(t.extractfile("fake-image.json"))
+                item["image"]["Config"]["Labels"]={}
+                with tarfile.open(directory/"image.tar","w") as t:
+                    data=json.dumps(item).encode(); h=tarfile.TarInfo("fake-image.json"); h.size=len(data); t.addfile(h,io.BytesIO(data))
+                    data=b'[]'; h=tarfile.TarInfo("manifest.json"); h.size=len(data); t.addfile(h,io.BytesIO(data))
+                meta["archive_sha256"]=hashlib.sha256((directory/"image.tar").read_bytes()).hexdigest()
+            p.write_text(json.dumps(meta))
+            f.set(images={},calls=[],offline=True)
+            f.helper("restore",ok=False)
+            assert not any(a[0] in ("pull","build") for a in f.data()["calls"])
+
+
+def oracle_digests():
+    text=(ROOT/".github/workflows/ci.yml").read_text()
+    assert "tools/fetch-toolchain && tools/fetch-oracle" in text
+    assert text.index("tools/oracle-image ensure --save-cache") < text.index("tools/fetch-toolchain && tools/fetch-oracle")
+    assert "cache-hit" not in text.split("name: Stage digest-pinned toolchain and the OpenSSH oracle",1)[1].split("- name:",1)[0]
+
+
+def wiring():
+    text=(ROOT/".github/workflows/ci.yml").read_text()
+    for token in ("oracle-image-identity", "actions/cache/restore@v4", "actions/cache/save@v4", "tools/oracle-image ensure --save-cache", "ci/oracle-image-test.py"):
+        assert token in text, f"missing cache wiring: {token}"
+    assert 'docker pull -q "$base"' not in text, "warm cache still pulls unconditionally"
+
+
+def main():
+    rows=[("oracle-image-identity",identity),("oracle-cache-cold",cold),("oracle-cache-warm-offline",warm),
+          ("oracle-cache-recipe-change",changed_recipe),("oracle-cache-snapshot-change",changed_snapshot),
+          ("oracle-cache-platform-change",changed_platform),("oracle-cache-corrupt-or-wrong-image",corrupt),
+          ("oracle-cache-oracle-digests",oracle_digests),("oracle-cache-wiring",wiring)]
+    contract=json.loads((ROOT/"ci/oracle-image-contract.json").read_text())
+    assert [name for name,_ in rows]==contract["required_rows"]
+    failed=0
+    for name,fn in rows:
+        try: fn(); print("PASS "+name,flush=True)
+        except Exception as e: failed+=1; print(f"FAIL {name} {type(e).__name__}: {e}",flush=True)
+    return min(failed,100)
+
+
+if __name__=="__main__": sys.exit(main())
