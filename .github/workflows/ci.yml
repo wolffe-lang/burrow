@@ -129,6 +129,12 @@ jobs:
         env:
           CACHE_HIT: ${{ steps.oracle-assets-saved.outputs.cache-hit }}
         run: tools/oracle-assets check-save "$CACHE_HIT"
+      - name: Host-unreadable installed assets round-trip and failed-save control
+        env:
+          SHELL: /bin/sh
+          HOME: ${{ github.workspace }}/target/oracle-assets-engine-home
+          TMPDIR: ${{ github.workspace }}/target/tmp
+        run: python3 -I ci/oracle-assets-engine-test.py
       - name: Load the saved image without pull or build and verify the oracle offline
         env:
           SHELL: /bin/sh
