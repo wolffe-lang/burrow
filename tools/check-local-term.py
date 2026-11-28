@@ -121,7 +121,8 @@ def start_facts():
     with Probe() as probe:
         for mode in ('caught','ignored','blocked'):
             p,child=probe.start([str(probe.bootstrap),mode,NONCE])
-            p.stdin.write(b'\x03'); p.stdin.flush()
+            # Refusal must happen before input; do not race an already-exited
+            # refusing child by writing into its closed pipe.
             rc,out,err=probe.finish(p,child)
             assert rc==90 and b'TERM_READY' not in out and b'TERM_SELF_RAISE' not in out,(mode,rc,out,err)
         for controlling in (False,True):
