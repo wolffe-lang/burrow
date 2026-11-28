@@ -357,6 +357,8 @@ Three black-box findings shape B1:
 | `tools/fetch-oracle`, `tools/in-container` | the pinned OpenSSH, built by digest in the pinned image |
 | `tools/oracle-image`, `ci/oracle-image-contract.json` | one recipe/snapshot/platform identity for the image tag and saved-image cache; verified archive digest, image id, label and platform; warm restore never pulls or builds |
 | `ci/oracle-image-test.py`, `ci/oracle-image-engine-test.py` | hermetic identity/invalidation/corruption rows; real load with pull/build denied, offline probes and unchanged oracle binary digests |
+| `tools/oracle-assets`, `ci/oracle-assets-contract.json` | a host-readable archive of the verified compiler/std and complete installed oracle; full inventory, confined paths/links and preserved modes; restored inside the image and checked against the same pins |
+| `ci/oracle-assets-test.py`, `ci/oracle-assets-engine-test.py` | unreadable-file, complete-helper, cold/warm, identity, corruption/path, no-row-data and failed-save controls; real installed-file ownership fixture and archive round-trip |
 | `tools/check-session` | B2 and B3's rows: authentication, keys, known_hosts (the user's and the system's files), the session, the shell with no pty, and the command line, against the pinned `sshd`, `ssh` and `ssh-keygen` |
 | `tools/check-hostile` | a scripted server that misbehaves (`tools/fakeserver.py`, built on `tools/vectorgen.py`'s primitives) |
 | `tools/nistvec.py` | NIST's SHA-1 and HMAC-SHA1 vectors (`ci/vectors/nist-sha1.rsp`), regenerated and compared |
@@ -395,6 +397,21 @@ binary digests are checked on both paths. Other source/toolchain fetches are
 not made offline by the image cache. The real-engine witness forbids pull
 and build commands and probes with `--network none`; it does not disconnect
 the host.
+
+## The staged-asset cache
+
+The image does not contain the mounted compiler/std or installed oracle.
+Those assets have a separate, versioned archive keyed by their full pin files,
+image identity, platform and packager. The image reads protected installed
+files and streams a host-readable archive; GnuPG/build scratch, row homes and
+keys are not included. The complete installed prefix, including runtime
+helpers, is kept, not only the three front ends whose digests are pinned.
+Every archived file, link and mode is inventoried; unsafe paths and corrupt
+payloads fail before installation, and restored programs/std are reverified
+inside the image. CI saves after successful staging, before unrelated rows.
+It then requires an exact-key server restore and checks the returned archive
+against the verified producer receipt. A failed save cannot hide behind a
+warning or a green final job.
 
 ## Machines
 
