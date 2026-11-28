@@ -180,12 +180,21 @@ def darwin_adapter_synthetic():
         def __call__(self, mib, count, out, size, new, newlen):
             key = tuple(mib[i] for i in range(count))
             calls.append(key)
+            size_ptr = m.ctypes.cast(size, m.ctypes.POINTER(m.ctypes.c_size_t))
             if key == (1, 8):
+                assert size_ptr[0] == m.ctypes.sizeof(m.ctypes.c_int), "KERN_ARGMAX input size is not sizeof(int)"
                 m.ctypes.cast(out, m.ctypes.POINTER(m.ctypes.c_int))[0] = 2048
+                size_ptr[0] = m.ctypes.sizeof(m.ctypes.c_int)
                 return 0
             assert key == (1, 49, 123), "adapter queried another PID"
+            # Model the real failing call, not just a buffer that is large
+            # enough for this small synthetic result. The kernel rejects a
+            # request padded beyond KERN_ARGMAX with EINVAL.
+            if size_ptr[0] != 2048:
+                m.ctypes.set_errno(22)
+                return -1
             m.ctypes.memmove(out, raw, len(raw))
-            m.ctypes.cast(size, m.ctypes.POINTER(m.ctypes.c_size_t))[0] = len(raw)
+            size_ptr[0] = len(raw)
             return 0
     with patch.object(m.ctypes, "CDLL", return_value=SimpleNamespace(sysctl=Query())):
         assert m.darwin_argv(123) == args
