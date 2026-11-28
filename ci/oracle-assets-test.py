@@ -62,7 +62,8 @@ class Fixture:
         keys=sorted(k for k in oracle if not k.endswith('_sha256') or k in ('sha256','sig_sha256','key_sha256'))
         stamp=hashlib.sha256(repr([(k,oracle[k]) for k in keys]).encode()).hexdigest()
         (self.root/'.oracle/STAMP').write_text(stamp+'\n')
-        for name in ('sshd-session','sshd-auth','ssh-keysign','additional-runtime-helper'):
+        (self.root/'.wolf-bin/libwolf_rt.a').write_bytes(b'fixture runtime archive\n')
+        for name in ('sftp-server','sshd-session','sshd-auth','ssh-keysign','ssh-pkcs11-helper','ssh-sk-helper','additional-runtime-helper'):
             p=self.root/self.prefix/'libexec'/name; p.write_text('installed '+name+'\n'); p.chmod(0o755)
         (self.root/'.oracle/build/gnupg/private-scratch-sentinel').write_text('synthetic non-key scratch\n')
         (self.root/'.oracle/build/gnupg').chmod(0)
@@ -102,9 +103,11 @@ def readable():
 def inventory():
     with Fixture() as f:
         f.pack(); names={e['path'] for e in f.manifest()['files']}
-        for name in ('sshd-session','sshd-auth','ssh-keysign','additional-runtime-helper'):
+        for name in ('sftp-server','sshd-session','sshd-auth','ssh-keysign','ssh-pkcs11-helper','ssh-sk-helper','additional-runtime-helper'):
             assert str(f.prefix/'libexec'/name) in names,'lost installed helper '+name
         assert '.wolf-bin/std/STD-REV' in names and '.oracle/STAMP' in names
+        (f.root/f.prefix/'libexec/sshd-auth').unlink()
+        f.helper('pack',ok=False)
 
 
 def cold_warm():
