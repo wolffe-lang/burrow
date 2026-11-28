@@ -447,7 +447,7 @@ pub fn signal_name(n: int) -> str {
         11 => "SEGV",
         13 => "PIPE",
         14 => "ALRM",
-        15 => "TERM",
+        15 => "INT",
         _ => "",
     }
 }
