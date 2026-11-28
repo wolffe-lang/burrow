@@ -22,7 +22,7 @@ with Path(os.environ["BURROW_ENGINE_CALLS"]).open("a") as out:
     out.write(json.dumps(args)+"\\n")
 allowed=args and (args[0] in ("info","load") or args[:2]==["image","inspect"])
 if args and args[0]=="run":
-    allowed="--network" in args and args[args.index("--network")+1]=="none"
+    allowed="--pull=never" in args and "--network" in args and args[args.index("--network")+1]=="none"
 if not allowed:
     sys.exit("offline engine guard refused command: "+(args[0] if args else "empty"))
 sys.exit(subprocess.call([os.environ["BURROW_REAL_ENGINE"],*args]))
@@ -61,7 +61,7 @@ def main():
     subprocess.run([*helper, "restore"], cwd=ROOT, env=env, check=True)
     sentinel = evidence / "row-owned-sentinel"
     sentinel.write_text("row data is not part of an image\n")
-    args = ["run", "--rm", "--network", "none", "--memory", "6g", "--memory-swap", "6g", x["image"],
+    args = ["run", "--rm", "--pull=never", "--network", "none", "--memory", "6g", "--memory-swap", "6g", x["image"],
             "/bin/sh", "-c", "test -f /oracle-packages.txt && test ! -e /work/burrow/target/evidence/oracle-image-engine/row-owned-sentinel && test ! -d /work/burrow/.oracle"]
     subprocess.run([str(guard), *args], cwd=ROOT, env=env, check=True)
     print("PASS oracle-engine-image-excludes-row-volumes", flush=True)
