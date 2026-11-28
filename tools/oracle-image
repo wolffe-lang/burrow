@@ -83,7 +83,7 @@ def identity(engine, c):
         raise Invalid("invalid apt snapshot")
     inputs = dict(recipe_sha256=digest(ROOT / "ci/oracle.Containerfile"),
                   apt_snapshot=snapshot, platform=system + "/" + arch)
-    key = hashlib.sha256(canonical(dict(domain=c["identity_domain"], schema=c["schema"], **inputs))).hexdigest()
+    key = hashlib.sha256(canonical(dict(domain=c["identity_domain"], schema=c["schema"], **{k: v for k, v in inputs.items() if k != "platform"}))).hexdigest()
     name = os.environ.get("BURROW_IMAGE", "localhost/burrow-oracle")
     if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*", name):
         raise Invalid("invalid oracle image name")
