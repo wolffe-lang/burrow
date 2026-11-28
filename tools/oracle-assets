@@ -144,6 +144,21 @@ def safe_member(entry, roots):
         raise Invalid('non-file has a payload')
 
 
+def required_members(files):
+    prefix = pins()[2]
+    expected = {'.wolf-bin': 'dir', prefix: 'dir', '.oracle/STAMP': 'file',
+                '.wolf-bin/std': 'dir', '.wolf-bin/std/STD-REV': 'file'}
+    for name in ('wolf', 'lupin', 'libwolf_rt.a', 'STAMP'):
+        expected['.wolf-bin/' + name] = 'file'
+    for name in ('bin/ssh', 'sbin/sshd', 'bin/ssh-keygen', 'libexec/sftp-server',
+                 'libexec/ssh-keysign', 'libexec/ssh-pkcs11-helper', 'libexec/ssh-sk-helper',
+                 'libexec/sshd-auth', 'libexec/sshd-session'):
+        expected[prefix + '/' + name] = 'file'
+    present = {e['path']: e['type'] for e in files}
+    if any(present.get(name) != kind for name, kind in expected.items()):
+        raise Invalid('incomplete installed toolchain/oracle helper inventory')
+
+
 def inventory(base):
     roots = asset_roots()
     if (base / '.oracle').is_symlink():
@@ -184,6 +199,7 @@ def probe(argv, expected, stderr=False):
 def verify_stage(base, x):
     # Walk and confine links before following any version/stamp path.
     files = inventory(base)
+    required_members(files)
     tool, oracle, prefix = pins()
     target = {'linux/amd64': 'x86_64-unknown-linux-gnu', 'linux/arm64': 'aarch64-unknown-linux-gnu'}[x['platform']]
     for name in ('wolf', 'lupin'):
@@ -249,6 +265,7 @@ def inspect_archive(archive, x):
             expected[entry['path']] = entry
         if list(expected) != sorted(expected) or sum(e['size'] for e in files) > MAX_BYTES:
             raise Invalid('unordered or oversized inventory')
+        required_members(files)
         for name in roots:
             if name not in expected: raise Invalid('incomplete asset root inventory')
         for name in expected:
