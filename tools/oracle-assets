@@ -112,7 +112,7 @@ def inside_identity(value):
 
 
 def asset_roots():
-    return ('.wolf-bin', pins()[2], '.oracle/STAMP')
+    return ('.wolf-bin', pins()[2], '.oracle/STAMP', 'target/row-data')
 
 
 def safe_member(entry, roots):
