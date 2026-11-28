@@ -170,7 +170,7 @@ def verdict():
     assert m.judge_no_pty_term(result,NONCE,logs,forwarded)==123
     bad=[]
     for rc in (0,90,91,-signal.SIGINT): bad.append(((rc,result[1],attrs,attrs),logs,forwarded))
-    for transcript in (ready,raised,result[1]+b'TERM_DEADLINE\n',result[1].replace(b'no_pty=1',b'no_pty=0'),result[1].replace(b'default=1',b'default=0'),result[1].replace(b'unblocked=1',b'unblocked=0'),ready+raised.replace(b'pid=123',b'pid=124')):
+    for transcript in (ready,raised,raised+ready,result[1]+b'TERM_DEADLINE\n',result[1].replace(b'no_pty=1',b'no_pty=0'),result[1].replace(b'default=1',b'default=0'),result[1].replace(b'unblocked=1',b'unblocked=0'),ready+raised.replace(b'pid=123',b'pid=124')):
         bad.append(((255,transcript,attrs,attrs),logs,forwarded))
     for lines in ([],logs+logs,[logs[0].replace('signal TERM','signal INT')],[logs[0].replace('signal TERM','status 255')]): bad.append((result,lines,forwarded))
     for sent in ([],[dict(nonce=NONCE,hex='04')],[dict(nonce='f'*24,hex='03')]): bad.append((result,logs,sent))
