@@ -78,7 +78,7 @@ def identity(engine, c):
     arch = architecture(host.get("arch", info.get("Architecture")))
     if system != "linux" or arch not in ("amd64", "arm64"):
         raise Invalid(f"unsupported engine platform {system!r}/{arch!r}")
-    snapshot = tomllib.loads((ROOT / "burrow-oracle.toml").read_text())["apt_snapshot"]
+    snapshot = tomllib.loads((ROOT / "burrow-oracle.toml").read_text())["oracle"]["apt_snapshot"]
     if not isinstance(snapshot, str) or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", snapshot):
         raise Invalid("invalid apt snapshot")
     inputs = dict(recipe_sha256=digest(ROOT / "ci/oracle.Containerfile"),
