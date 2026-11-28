@@ -62,6 +62,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -I ci/tiers-test.py
       - run: python3 -I ci/fetch-retry-test.py
+      - run: python3 -I ci/oracle-image-test.py
       - run: python3 -I tools/vectorgen.py --check src/kexvec/kexvec.lu
       - run: python3 -I tools/nistvec.py --check ci/vectors/nist-sha1.rsp src/sha1vec/sha1vec.lu
   linux:
@@ -80,11 +81,23 @@ jobs:
             .wolf-bin
             .oracle
           key: burrow-linux-${{ hashFiles('wolf-toolchain.toml', 'burrow-oracle.toml', 'ci/oracle.Containerfile', 'tools/fetch-oracle') }}
-      - name: Build own pinned Ubuntu container
-        run: |
-          base=$(awk '$1 == "FROM" { print $2; exit }' ci/oracle.Containerfile)
-          python3 -I ci/fetch-retry run "the base image $base" -- docker pull -q "$base"
-          tools/in-container true
+      - name: Identify the pinned recipe, snapshot and engine platform
+        id: oracle-image-identity
+        run: tools/oracle-image identity --github-output "$GITHUB_OUTPUT"
+      - name: Restore the exact oracle-image archive
+        id: oracle-image-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.oracle-image-identity.outputs.cache_path }}
+          key: ${{ steps.oracle-image-identity.outputs.cache_key }}
+      - name: Load and verify the archive, or build and save a cold image
+        run: tools/oracle-image ensure --save-cache
+      - name: Save a cold image before running the suites
+        if: ${{ steps.oracle-image-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.oracle-image-identity.outputs.cache_path }}
+          key: ${{ steps.oracle-image-identity.outputs.cache_key }}
       - name: Stage digest-pinned toolchain and the OpenSSH oracle
         id: stage
         run: tools/in-container sh -c 'tools/fetch-toolchain && tools/fetch-oracle'
