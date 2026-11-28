@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Verified, host-readable cache of staged compiler/std and installed oracle.
+
+The host streams a deterministic archive from the image, rather than asking
+host tar to read protected installed files. Only the three declared asset
+roots enter it. Restore validates every member before extracting in the image.
+A required server round-trip plus check-save gates uploads; warnings alone
+are never save evidence. All program/version probes run inside the image.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import posixpath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parent.parent
+MAX_BYTES = 4 * 1024**3
+MAX_FILES = 50000
+FIELDS = ('toolchain_pin_sha256', 'oracle_pin_sha256', 'image_identity', 'platform', 'packager_sha256')
+
+
+class Invalid(Exception):
+    pass
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+
+
+def digest_stream(stream):
+    h = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024**2), b''):
+        h.update(block)
+    return h.hexdigest()
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return digest_stream(stream)
+
+
+def pairs(items):
+    result = {}
+    for k, v in items:
+        if k in result:
+            raise Invalid('duplicate JSON field')
+        result[k] = v
+    return result
+
+
+def decode(data):
+    return json.loads(data, object_pairs_hook=pairs,
+                      parse_constant=lambda value: (_ for _ in ()).throw(Invalid('non-JSON constant')))
+
+
+def config():
+    c = decode((ROOT / 'ci/oracle-assets-contract.json').read_bytes())
+    if (type(c.get('schema')) is not int or c['schema'] != 1
+            or c.get('identity_domain') != 'burrow-oracle-assets-v1'
+            or c.get('identity_inputs') != list(FIELDS)
+            or c.get('cache_directory') != 'target/oracle-assets-cache'
+            or c.get('payload') != ['.wolf-bin', 'oracle-installed-prefix', '.oracle/STAMP']
+            or c.get('save_requirement') != 'checked-exact-key-restore-and-payload-verification'):
+        raise Invalid('unsupported asset contract')
+    return c
+
+
+def pins():
+    tool = tomllib.loads((ROOT / 'wolf-toolchain.toml').read_text())
+    oracle = tomllib.loads((ROOT / 'burrow-oracle.toml').read_text())['oracle']
+    prefix = oracle['prefix'].removeprefix('/work/burrow/')
+    if not re.fullmatch(r'\.oracle/[a-zA-Z0-9._-]+', prefix):
+        raise Invalid('oracle prefix is outside the declared asset root')
+    return tool, oracle, prefix
+
+
+def local_identity(platform, image_identity):
+    c = config()
+    if platform not in ('linux/amd64', 'linux/arm64') or not re.fullmatch(r'[0-9a-f]{64}', image_identity):
+        raise Invalid('unsupported asset platform/image identity')
+    inputs = dict(toolchain_pin_sha256=digest(ROOT / 'wolf-toolchain.toml'),
+                  oracle_pin_sha256=digest(ROOT / 'burrow-oracle.toml'),
+                  image_identity=image_identity, platform=platform,
+                  packager_sha256=digest(Path(__file__)))
+    key = hashlib.sha256(canonical(dict(schema=c['schema'], domain=c['identity_domain'], **inputs))).hexdigest()
+    return dict(**inputs, identity=key, cache_key=c['identity_domain'] + '-' + key,
+                cache_path=c['cache_directory'] + '/' + key)
+
+
+def identity():
+    out = subprocess.check_output([sys.executable, '-I', str(ROOT / 'tools/oracle-image'), 'identity'], cwd=ROOT, text=True)
+    image = decode(out)
+    return local_identity(image['platform'], image['identity'])
+
+
+def inside_identity(value):
+    if os.environ.get('BURROW_IN_CONTAINER') != '1':
+        raise Invalid('internal operation requires the image')
+    x = decode(value)
+    if x != local_identity(x['platform'], x['image_identity']):
+        raise Invalid('host/image inputs disagree')
+    return x
+
+
+def asset_roots():
+    return ('.wolf-bin', pins()[2], '.oracle/STAMP')
+
+
+def safe_member(entry, roots):
+    name = entry.get('path')
+    if (not isinstance(name, str) or not name or len(name) > 4096
+            or name.startswith('/') or '\\' in name
+            or any(p in ('', '.', '..') for p in name.split('/'))):
+        raise Invalid('unsafe archive path')
+    anchor = next((p for p in roots if name == p or name.startswith(p + '/')), None)
+    if anchor is None:
+        raise Invalid('archive member outside asset roots')
+    kind = entry.get('type')
+    if kind not in ('file', 'dir', 'symlink'):
+        raise Invalid('unsupported archive member type')
+    if type(entry.get('mode')) is not int or not 0 <= entry['mode'] <= 0o7777:
+        raise Invalid('invalid member mode')
+    if type(entry.get('size')) is not int or not 0 <= entry['size'] <= MAX_BYTES:
+        raise Invalid('invalid member size')
+    if kind == 'symlink':
+        link = entry.get('link')
+        if not isinstance(link, str) or not link or link.startswith('/') or '\\' in link:
+            raise Invalid('unsafe symbolic link')
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(name), link))
+        if not (target == anchor or target.startswith(anchor + '/')):
+            raise Invalid('symbolic link leaves its asset root')
+    if kind == 'file' and not re.fullmatch(r'[0-9a-f]{64}', str(entry.get('sha256', ''))):
+        raise Invalid('invalid member digest')
+    if kind != 'file' and entry['size'] != 0:
+        raise Invalid('non-file has a payload')
+
+
+def inventory(base):
+    roots = asset_roots()
+    if (base / '.oracle').is_symlink():
+        raise Invalid('oracle parent is a symbolic link')
+    found = []
+    def walk(name):
+        p = base / name
+        info = p.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        if stat.S_ISLNK(info.st_mode):
+            entry = dict(path=name, type='symlink', mode=mode, size=0, link=os.readlink(p))
+        elif stat.S_ISDIR(info.st_mode):
+            entry = dict(path=name, type='dir', mode=mode, size=0)
+        elif stat.S_ISREG(info.st_mode):
+            entry = dict(path=name, type='file', mode=mode, size=info.st_size, sha256=digest(p))
+        else:
+            raise Invalid('unsupported staged file type')
+        safe_member(entry, roots)
+        found.append(entry)
+        if entry['type'] == 'dir':
+            for child in sorted(p.iterdir()):
+                walk(name + '/' + child.name)
+    for name in roots:
+        if (base / name).is_symlink():
+            raise Invalid('asset root is a symbolic link')
+        walk(name)
+    if len(found) > MAX_FILES or sum(e['size'] for e in found) > MAX_BYTES:
+        raise Invalid('asset tree is too large')
+    return sorted(found, key=lambda e: e['path'])
+
+
+def probe(argv, expected, stderr=False):
+    p = subprocess.run([str(v) for v in argv], capture_output=True, text=True, check=True)
+    if (p.stderr if stderr else p.stdout).strip() != expected:
+        raise Invalid('staged program version does not match its pin')
+
+
+def verify_stage(base, x):
+    # Walk and confine links before following any version/stamp path.
+    files = inventory(base)
+    tool, oracle, prefix = pins()
+    target = {'linux/amd64': 'x86_64-unknown-linux-gnu', 'linux/arm64': 'aarch64-unknown-linux-gnu'}[x['platform']]
+    for name in ('wolf', 'lupin'):
+        probe([base / '.wolf-bin' / name, '--version'], tool[name]['version_line'])
+    if (base / '.wolf-bin/std/STD-REV').read_text().strip() != tool['std']['rev']:
+        raise Invalid('std revision mismatch')
+    stamp = f"{target} wolf={tool['wolf'][target]} lupin={tool['lupin'][target]} std={tool['std']['rev']}"
+    if (base / '.wolf-bin/STAMP').read_text().strip() != stamp:
+        raise Invalid('toolchain stamp mismatch')
+    keys = sorted(k for k in oracle if not k.endswith('_sha256') or k in ('sha256', 'sig_sha256', 'key_sha256'))
+    stamp = hashlib.sha256(repr([(k, oracle[k]) for k in keys]).encode()).hexdigest()
+    if (base / '.oracle/STAMP').read_text().strip() != stamp:
+        raise Invalid('oracle stamp mismatch')
+    for name, rel in (('ssh', 'bin/ssh'), ('sshd', 'sbin/sshd'), ('ssh_keygen', 'bin/ssh-keygen')):
+        if digest(base / prefix / rel) != oracle[name + '_sha256']:
+            raise Invalid('oracle binary digest mismatch: ' + name)
+    probe([base / prefix / 'bin/ssh', '-V'], oracle['version_line'], stderr=True)
+    return files
+
+
+def stream_pack(x):
+    files = verify_stage(ROOT, x)
+    manifest = dict(schema=1, identity=x['identity'], inputs={k: x[k] for k in FIELDS}, files=files)
+    encoded = canonical(manifest)
+    if len(encoded) > 16 * 1024**2:
+        raise Invalid('inventory is too large')
+    with tarfile.open(fileobj=sys.stdout.buffer, mode='w|', format=tarfile.GNU_FORMAT) as t:
+        head = tarfile.TarInfo('ASSETS.json'); head.size = len(encoded); head.mode = 0o600
+        import io
+        t.addfile(head, io.BytesIO(encoded))
+        for entry in files:
+            h = tarfile.TarInfo(entry['path']); h.mode = entry['mode']; h.size = entry['size']
+            if entry['type'] == 'dir': h.type = tarfile.DIRTYPE
+            elif entry['type'] == 'symlink': h.type = tarfile.SYMTYPE; h.linkname = entry['link']
+            if entry['type'] == 'file':
+                with (ROOT / entry['path']).open('rb') as stream: t.addfile(h, stream)
+            else: t.addfile(h)
+
+
+def cache_paths(x):
+    directory = ROOT / x['cache_path']
+    for p in (ROOT / 'target', directory.parent, directory):
+        if p.is_symlink(): raise Invalid('cache parent is a symbolic link')
+    return directory, directory / 'assets.tar', directory / 'metadata.json'
+
+
+def inspect_archive(archive, x):
+    with tarfile.open(archive, 'r:') as t:
+        first = t.next()
+        if first is None or first.name != 'ASSETS.json' or not first.isfile() or first.size > 16 * 1024**2:
+            raise Invalid('missing or oversized inventory')
+        manifest = decode(t.extractfile(first).read())
+        if type(manifest.get('schema')) is not int or manifest['schema'] != 1 or manifest.get('identity') != x['identity'] or manifest.get('inputs') != {k: x[k] for k in FIELDS}:
+            raise Invalid('archive input identity mismatch')
+        files = manifest.get('files')
+        if not isinstance(files, list) or not 0 < len(files) <= MAX_FILES:
+            raise Invalid('invalid inventory count')
+        roots = asset_roots()
+        expected = {}
+        for entry in files:
+            safe_member(entry, roots)
+            if entry['path'] in expected: raise Invalid('duplicate inventory path')
+            expected[entry['path']] = entry
+        if list(expected) != sorted(expected) or sum(e['size'] for e in files) > MAX_BYTES:
+            raise Invalid('unordered or oversized inventory')
+        for name in roots:
+            if name not in expected: raise Invalid('incomplete asset root inventory')
+        for name in expected:
+            for parent in PurePosixPath(name).parents:
+                if str(parent) in expected and expected[str(parent)]['type'] != 'dir':
+                    raise Invalid('non-directory archive ancestor')
+        seen = set()
+        for h in t:
+            # tarfile iteration may revisit the first already-read member.
+            if h is first: continue
+            if h.name not in expected or h.name in seen: raise Invalid('unexpected or duplicate tar member')
+            seen.add(h.name); entry = expected[h.name]
+            kind = 'file' if h.isfile() else 'dir' if h.isdir() else 'symlink' if h.issym() else 'unsupported'
+            if kind != entry['type'] or h.mode != entry['mode'] or h.size != entry['size']:
+                raise Invalid('tar header/inventory mismatch')
+            if h.uid != 0 or h.gid != 0 or h.mtime != 0:
+                raise Invalid('non-canonical tar ownership/time')
+            if kind == 'file' and digest_stream(t.extractfile(h)) != entry['sha256']:
+                raise Invalid('member digest mismatch')
+            if kind == 'symlink' and h.linkname != entry['link']:
+                raise Invalid('symbolic link/inventory mismatch')
+        if seen != set(expected): raise Invalid('missing tar member')
+    return manifest
+
+
+def validate_cache(x):
+    _, archive, metadata = cache_paths(x)
+    if archive.is_symlink() or metadata.is_symlink() or not archive.is_file() or not metadata.is_file():
+        raise Invalid('missing or symbolic asset cache')
+    if metadata.stat().st_size > 65536: raise Invalid('oversized cache metadata')
+    m = decode(metadata.read_bytes())
+    if type(m.get('schema')) is not int or m['schema'] != 1 or m.get('identity') != x['identity']:
+        raise Invalid('cache metadata identity mismatch')
+    size = archive.stat().st_size
+    if not 0 < size <= MAX_BYTES or type(m.get('archive_bytes')) is not int or m['archive_bytes'] != size:
+        raise Invalid('cache archive size mismatch')
+    if digest(archive) != m.get('archive_sha256'): raise Invalid('cache archive digest mismatch')
+    manifest = inspect_archive(archive, x)
+    if hashlib.sha256(canonical(manifest)).hexdigest() != m.get('inventory_sha256'):
+        raise Invalid('cache inventory digest mismatch')
+    return m, manifest
+
+
+def in_image(command, x, stdout=None):
+    subprocess.run(['/bin/sh', str(ROOT / 'tools/in-container'), 'python3', '-I', 'tools/oracle-assets', command, json.dumps(x)],
+                   cwd=ROOT, stdout=stdout if stdout is not None else sys.stderr, check=True)
+
+
+def pack(x):
+    directory, archive, metadata = cache_paths(x)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, name = tempfile.mkstemp(prefix='assets-', suffix='.tar', dir=directory)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, 'wb') as out: in_image('_pack', x, stdout=out)
+        if not 0 < temporary.stat().st_size <= MAX_BYTES: raise Invalid('saved archive is empty or too large')
+        manifest = inspect_archive(temporary, x)
+        m = dict(schema=1, identity=x['identity'], archive_bytes=temporary.stat().st_size,
+                 archive_sha256=digest(temporary), inventory_sha256=hashlib.sha256(canonical(manifest)).hexdigest())
+        temporary.replace(archive)
+        metadata.write_bytes(canonical(m) + b'\n'); metadata.chmod(0o600)
+        evidence = ROOT / 'target/evidence'
+        if evidence.is_symlink(): raise Invalid('evidence parent is a symbolic link')
+        evidence.mkdir(parents=True, exist_ok=True)
+        (evidence / 'oracle-assets-produced.json').write_bytes(canonical(m) + b'\n')
+        validate_cache(x)
+        print(f"PASS asset-cache-pack bytes={m['archive_bytes']} files={len(manifest['files'])} sha256={m['archive_sha256']}")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def restore_inside(x):
+    m, manifest = validate_cache(x)
+    tmp = ROOT / 'target/tmp'
+    if tmp.is_symlink(): raise Invalid('scratch parent is a symbolic link')
+    tmp.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='assets-', dir=tmp) as name:
+        stage = Path(name)
+        with tarfile.open(cache_paths(x)[1], 'r:') as t:
+            for entry in manifest['files']:
+                dest = stage / entry['path']
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if entry['type'] == 'dir': dest.mkdir(exist_ok=True)
+                elif entry['type'] == 'file':
+                    with t.extractfile(entry['path']) as src, dest.open('xb') as out: shutil.copyfileobj(src, out, 1024**2)
+                else: continue
+            for entry in manifest['files']:
+                dest = stage / entry['path']
+                if entry['type'] == 'symlink': dest.symlink_to(entry['link'])
+                else: dest.chmod(entry['mode'])
+        if verify_stage(stage, x) != manifest['files']:
+            raise Invalid('restored installed-helper inventory differs')
+        for path in (ROOT / '.oracle', ROOT / '.wolf-bin', ROOT / pins()[2]):
+            if path.is_symlink(): raise Invalid('installed destination is a symbolic link')
+        (ROOT / '.oracle').mkdir(exist_ok=True)
+        for name in asset_roots():
+            dest = ROOT / name
+            if dest.is_dir(): shutil.rmtree(dest)
+            elif dest.exists(): dest.unlink()
+            (stage / name).replace(dest)
+    if verify_stage(ROOT, x) != manifest['files']:
+        raise Invalid('installed asset inventory differs after replacement')
+    print(f"PASS asset-cache-restored files={len(manifest['files'])} sha256={m['archive_sha256']}")
+
+
+def check_save(x, hit):
+    if hit != 'true':
+        raise Invalid('saved exact cache key was not restored: ' + repr(hit))
+    m, _ = validate_cache(x)
+    receipt = ROOT / 'target/evidence/oracle-assets-produced.json'
+    if receipt.is_symlink() or decode(receipt.read_bytes()) != m:
+        raise Invalid('server round-trip differs from the verified produced archive')
+    print('PASS asset-cache-save-checked identity=' + x['identity'] + ' sha256=' + m['archive_sha256'])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('command', choices=('identity', 'pack', 'restore', 'verify-cache', 'check-save', '_pack', '_restore'))
+    p.add_argument('value', nargs='?')
+    p.add_argument('--github-output', type=Path)
+    args = p.parse_args()
+    x = inside_identity(args.value) if args.command.startswith('_') else identity()
+    if args.command == 'identity':
+        if args.github_output:
+            with args.github_output.open('a') as out:
+                for k in ('cache_key', 'cache_path', 'identity'): out.write(k + '=' + x[k] + '\n')
+        print(json.dumps(x, sort_keys=True))
+    elif args.command == 'pack': pack(x)
+    elif args.command == '_pack': stream_pack(x)
+    elif args.command == 'restore': validate_cache(x); in_image('_restore', x)
+    elif args.command == '_restore': restore_inside(x)
+    elif args.command == 'verify-cache':
+        m, manifest = validate_cache(x)
+        print(f"PASS asset-cache-verified files={len(manifest['files'])} sha256={m['archive_sha256']}")
+    elif args.command == 'check-save': check_save(x, args.value)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (Invalid, OSError, ValueError, TypeError, KeyError, AttributeError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        print('FAIL oracle-assets ' + str(error), file=sys.stderr)
+        sys.exit(1)
