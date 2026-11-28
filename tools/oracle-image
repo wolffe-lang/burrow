@@ -166,7 +166,7 @@ def restore(engine, c, x):
     if m is None:
         raise Invalid("image cache miss (restore cannot pull or build)")
     start = time.monotonic()
-    run(engine, ["load", "-i", str(paths(c, x)[1])])
+    pass  # Broken control: omit the archive load
     actual = inspect(engine, c, x)
     if actual != m["image_id"]:
         raise Invalid("loaded image id does not match cache metadata")
