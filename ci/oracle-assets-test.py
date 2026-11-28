@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,9 +27,12 @@ if args[:2]==['image','inspect']:
  print(json.dumps([{'Id':'a'*64,'Os':'linux','Architecture':os.environ.get('FAKE_PLATFORM','linux/amd64').split('/')[1], 'Config':{'Labels':{'org.wolffe-lang.burrow.oracle-identity':key}}}]))
  sys.exit(0)
 if args[0]=='run':
- i=args.index('tools/oracle-assets')
  env=dict(os.environ,BURROW_IN_CONTAINER='1')
- sys.exit(subprocess.call([sys.executable,'-I',*args[i:]],env=env))
+ if 'tools/oracle-assets' in args:
+  i=args.index('tools/oracle-assets')
+  sys.exit(subprocess.call([sys.executable,'-I',*args[i:]],env=env))
+ if 'sh' in args:
+  i=args.index('sh'); sys.exit(subprocess.call(['/bin/sh',*args[i+1:]],env=env))
 sys.exit('unexpected engine command')
 '''
 
@@ -127,6 +131,64 @@ def cold_warm():
         f.helper('verify-cache')
 
 
+def fresh_warm(f):
+    f.pack()
+    shutil.rmtree(f.root/'.wolf-bin'); shutil.rmtree(f.root/f.prefix)
+    (f.root/'.oracle/STAMP').unlink()
+    shutil.rmtree(f.root/'target/evidence')
+    f.helper('restore')
+    assert not (f.root/'target/evidence/oracle-assets-produced.json').exists(),'warm path inherited a cold receipt'
+
+
+def warm_receipt():
+    with Fixture() as f:
+        fresh_warm(f)
+        evidence=f.root/'target/evidence'
+        # A rootful image can create this first on a warm job. Simulate the
+        # host's lack of write permission without requiring root in this row.
+        made_by_image=not evidence.exists()
+        evidence.mkdir(parents=True,exist_ok=True)
+        receipt=evidence/'oracle-assets-produced.json'
+        receipt.write_text('stale image-created receipt\n'); receipt.chmod(0o444)
+        if made_by_image: evidence.chmod(0o500)
+        try:
+            f.pack()
+            f.helper('check-save','true')
+        finally:
+            evidence.chmod(0o700)
+
+
+def linux_step(text,title):
+    linux=text.split('\n  linux:\n',1)[1].split('\n  macos:\n',1)[0]
+    return linux.split('      - name: '+title+'\n',1)[1].split('      - name:',1)[0]
+
+
+def warm_build():
+    with Fixture() as f:
+        fresh_warm(f)
+        for name,data in (('check-fmt','#!/bin/sh\nexit 0\n'),('build',"#!/bin/sh\nset -eu\nfor tier in native release; do\n mkdir -p target/$tier\n printf '#!/bin/sh\\nexit 0\\n' > target/$tier/burrow\n chmod 755 target/$tier/burrow\ndone\n")):
+            p=f.root/'tools'/name; p.write_text(data); p.chmod(0o755)
+        text=(ROOT/'.github/workflows/ci.yml').read_text()
+        build=linux_step(text,'Format and both compiler tiers')
+        gate=re.search(r'^        if: (.*)$',build,re.M)
+        expected="${{ !cancelled() && steps.stage.outcome == 'success' }}"
+        # Warm restore/staging succeeded, but an earlier independent control
+        # failed. No if: means Actions' implicit success(), hence no build.
+        selected=gate is not None and gate[1]==expected
+        if selected:
+            command=re.search(r'^        run: (.*)$',build,re.M)[1]
+            result=subprocess.run(['/bin/sh','-c',command],cwd=f.root,env=f.env,capture_output=True,text=True)
+            assert result.returncode==0,result.stderr
+        for tier in ('native','release'):
+            p=f.root/'target'/tier/'burrow'
+            assert p.is_file() and os.access(p,os.X_OK),f'warm restore followed by an earlier failed control skipped {tier} product build'
+        assert '        id: build\n' in build
+        expected="${{ !cancelled() && steps.build.outcome == 'success' }}"
+        for title in ('Unit rows on the checked machine, native and lupin','Transport rows against the pinned sshd, native','Transport rows against the pinned sshd, release','Session rows against the pinned sshd, ssh and ssh-keygen, native','Session rows against the pinned sshd, ssh and ssh-keygen, release','Keystroke timing rows against the pinned ssh and sshd, native','Keystroke timing rows against the pinned ssh and sshd, release','Hostile-peer rows (tools/fakeserver.py), native','Hostile-peer rows (tools/fakeserver.py), release','Server rows against the pinned sshd, native','Server rows against the pinned sshd, release','Hostile-client rows (tools/fakeclient.py), native','Hostile-client rows (tools/fakeclient.py), release'):
+            body=linux_step(text,title)
+            assert re.search(r'^        if: (.*)$',body,re.M)[1]==expected,'dependent row can run without a successful product build: '+title
+
+
 def identity_changes():
     with Fixture() as f:
         initial=f.identity()
@@ -216,7 +278,7 @@ def wiring():
 
 
 def main():
-    rows=[('asset-cache-readable',readable),('asset-cache-helper-inventory',inventory),('asset-cache-cold-warm',cold_warm),('asset-cache-pin-platform',identity_changes),('asset-cache-corruption',corruption),('asset-cache-path-safety',path_safety),('asset-cache-no-row-data',no_row_data),('asset-cache-save-fatal',save_fatal),('asset-cache-wiring',wiring)]
+    rows=[('asset-cache-readable',readable),('asset-cache-helper-inventory',inventory),('asset-cache-cold-warm',cold_warm),('asset-cache-warm-receipt',warm_receipt),('asset-cache-warm-build',warm_build),('asset-cache-pin-platform',identity_changes),('asset-cache-corruption',corruption),('asset-cache-path-safety',path_safety),('asset-cache-no-row-data',no_row_data),('asset-cache-save-fatal',save_fatal),('asset-cache-wiring',wiring)]
     assert [name for name,_ in rows]==json.loads((ROOT/'ci/oracle-assets-contract.json').read_text())['required_rows']
     failed=0
     for name,fn in rows:

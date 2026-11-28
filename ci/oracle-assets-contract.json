@@ -9,6 +9,8 @@
     "asset-cache-readable",
     "asset-cache-helper-inventory",
     "asset-cache-cold-warm",
+    "asset-cache-warm-receipt",
+    "asset-cache-warm-build",
     "asset-cache-pin-platform",
     "asset-cache-corruption",
     "asset-cache-path-safety",
