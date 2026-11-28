@@ -348,7 +348,7 @@ def pack(x):
         receipt = Path(receipt_name)
         try:
             with os.fdopen(fd, 'wb') as out: out.write(canonical(m) + b'\n')
-            receipt.replace(evidence / 'oracle-assets-produced.json')
+            (evidence / 'oracle-assets-produced.json').write_bytes(receipt.read_bytes())
         finally:
             receipt.unlink(missing_ok=True)
         validate_cache(x)
