@@ -96,6 +96,10 @@ def identity():
         assert x["image"].endswith(":"+x["identity"])
         assert x["cache_key"].endswith(x["identity"])
         assert x["recipe_sha256"] and x["apt_snapshot"]=="20261101T000000Z"
+        f.env["BURROW_IMAGE"]="localhost/alternate-oracle"
+        y=f.identity()
+        assert y["identity"]==x["identity"], "image spelling changed recipe content identity"
+        assert y["cache_path"]!=x["cache_path"] and y["cache_key"]!=x["cache_key"], "custom image name shares a conflicting archive envelope"
 
 
 def cold():
