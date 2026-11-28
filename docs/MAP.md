@@ -355,6 +355,8 @@ Three black-box findings shape B1:
 | `tools/vectorgen.py` | the independent vectors, regenerated and compared byte for byte |
 | `tools/oracle-probe` | what the pinned `sshd` offers, through the pinned `ssh -vvv` |
 | `tools/fetch-oracle`, `tools/in-container` | the pinned OpenSSH, built by digest in the pinned image |
+| `tools/oracle-image`, `ci/oracle-image-contract.json` | one recipe/snapshot/platform identity for the image tag and saved-image cache; verified archive digest, image id, label and platform; warm restore never pulls or builds |
+| `ci/oracle-image-test.py`, `ci/oracle-image-engine-test.py` | hermetic identity/invalidation/corruption rows; real load with pull/build denied, offline probes and unchanged oracle binary digests |
 | `tools/check-session` | B2 and B3's rows: authentication, keys, known_hosts (the user's and the system's files), the session, the shell with no pty, and the command line, against the pinned `sshd`, `ssh` and `ssh-keygen` |
 | `tools/check-hostile` | a scripted server that misbehaves (`tools/fakeserver.py`, built on `tools/vectorgen.py`'s primitives) |
 | `tools/nistvec.py` | NIST's SHA-1 and HMAC-SHA1 vectors (`ci/vectors/nist-sha1.rsp`), regenerated and compared |
@@ -377,6 +379,22 @@ Three black-box findings shape B1:
 | `tools/localproc.py`, `tools/check-local-safety.py`, `tools/check-local-safety-live.py` | direct-parent and lossless-argv checks, nonce-bound child exec reports for changed executable spelling, individual signals and client-before-keeper reap ownership; guarded regressions and real-child timeout/escalation/bystander/descriptor proofs, run by the local tool's entrypoint |
 | `tools/local-signal-probe.c` | test-only POSIX foreground probe with untouched default INT disposition and a finite failure deadline; built by cc in the invocation's private scratch, never installed |
 | `tools/diag-command-form` | a read-only probe, run by hand: the live fixture's answer to den's old command form, git's, and den's own argv at the pin (taken from den by a recording `ssh`), through both clients, redacted |
+
+## The oracle-image cache
+
+The image tag and CI cache key use the full Containerfile digest, the apt
+snapshot and the engine's OS/architecture, under a versioned archive
+contract. Custom image names use separate cache namespaces without changing
+the recipe identity. A snapshot-only change cannot reuse the previous image.
+CI saves the built image before running the suites; it never saves a row's
+home, work volume or keys. A warm restore checks the archive digest and the
+loaded image's id, identity label and platform, without pulling or building.
+A malformed cache fails rather than silently becoming a successful restore.
+The existing base/snapshot retries still apply to cold builds, and oracle
+binary digests are checked on both paths. Other source/toolchain fetches are
+not made offline by the image cache. The real-engine witness forbids pull
+and build commands and probes with `--network none`; it does not disconnect
+the host.
 
 ## Machines
 
