@@ -193,6 +193,12 @@ def wired():
     with patch('sys.argv',['check-server-local','--bin','unused']),patch('subprocess.run',side_effect=run):
         rc=m.main()
     assert rc==17 and len(calls)==2 and str(calls[0][2]).endswith('check-local-safety-live.py') and str(calls[1][2]).endswith('check-local-term.py'),'TERM guard exit or existing safety-first wiring was lost'
+    ci=(ROOT/'.github/workflows/ci.yml').read_text()
+    for tier in ('native','release'):
+        command=f'python3 -I tools/check-server-local --bin target/{tier}/burrowd --rows local-command local-signal local-no-pty-term local-no-pty-term-system local-log'
+        assert command in ci,'hosted Linux TERM row is not wired for '+tier
+    assert 'run: python3 -I tools/check-server-local --bin target/native/burrowd\n' in ci
+    assert 'run: python3 -I tools/check-server-local --bin target/release/burrowd\n' in ci
 
 
 def main():
