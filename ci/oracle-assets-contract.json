@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "identity_domain": "burrow-oracle-assets-v1",
+  "identity_inputs": ["toolchain_pin_sha256", "oracle_pin_sha256", "image_identity", "platform", "packager_sha256"],
+  "cache_directory": "target/oracle-assets-cache",
+  "payload": [".wolf-bin", "oracle-installed-prefix", ".oracle/STAMP"],
+  "save_requirement": "checked-exact-key-restore-and-payload-verification",
+  "required_rows": [
+    "asset-cache-readable",
+    "asset-cache-helper-inventory",
+    "asset-cache-cold-warm",
+    "asset-cache-pin-platform",
+    "asset-cache-corruption",
+    "asset-cache-path-safety",
+    "asset-cache-no-row-data",
+    "asset-cache-save-fatal",
+    "asset-cache-wiring"
+  ]
+}
