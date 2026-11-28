@@ -1,11 +1,18 @@
 ## Unreleased
 
+- Live no-pty TERM is witnessed by a test-only native probe through both
+  burrow and the system ssh client (burrow#46). TERM is self-raised by the
+  probe only after it reads the 0x03 byte the client forwarded; it signals no
+  other process or group. Non-tty/default/unblocked facts, client exit 255,
+  the server's TERM log, reaping and terminal restoration must agree. Wrong
+  or absent bytes, caught/blocked TERM and a normal deadline exit fail.
+
 - The local terminal tool cleans up recorded children individually after
   verifying their command lines, reaps the client before releasing its keeper,
   and runs guarded and real-child lifecycle regressions (burrow#42). Signal
   witnesses now use byte 0x03 and a default-disposition foreground probe,
-  without remote self-kill or trap commands. Live no-pty TERM termination is
-  no longer witnessed by this tool; its protocol unit checks remain. Cleanup
+  without remote shell self-kill or trap commands. TERM protocol unit checks
+  remain alongside the separate no-pty live witness. Cleanup
   identity checks retain argv boundaries on macOS and require the current
   direct parent. A framework interpreter's changed argv[0] is allowed only
   through that child's bound post-exec report, with the entire argument tail

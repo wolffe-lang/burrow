@@ -434,8 +434,14 @@ client before the keeper is released.
 The interrupt rows write byte `0x03` into a pty after a foreground native probe
 reports default, unblocked INT; they require actual INT termination, the
 server's INT log and restored terminal settings. The probe is test-only and
-needs `cc`. Live no-pty TERM termination is no longer witnessed by this local
-tool; TERM protocol unit checks remain, but are not equivalent live coverage.
+needs `cc`. Separate no-pty rows send `0x03` through a raw local terminal;
+the client forwards that byte to a native test probe, which self-raises TERM.
+The probe signals only itself, and only on that byte. The rows require
+non-tty/default/unblocked facts, exit 255, the server's TERM log, reaping and
+restored terminal settings. Wrong or absent bytes, caught/blocked TERM and a
+normal deadline exit fail. The existing TERM protocol unit checks remain.
+This witnesses the remote command's TERM termination and its report, not a
+terminal-generated TERM or an external signal source.
 `--self-test` runs cleanup regressions without SSH. `--rows NAME ...` selects
 focused SSH rows and reports every omitted row as `NOT-RUN`. Keys are made in
 a fresh private work directory for each invocation and removed afterward.
