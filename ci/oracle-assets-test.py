@@ -48,7 +48,11 @@ class Fixture:
         oracle=tomllib.loads((self.root/'burrow-oracle.toml').read_text())['oracle']
         for name in ('wolf','lupin'):
             p=self.root/'.wolf-bin'/name
-            p.write_text('#!/bin/sh\nprintf \'%s\\n\' \''+tool[name]['version_line']+'\'\n'); p.chmod(0o755)
+            p.write_text('#!/bin/sh\nprintf \'%s\\n\' \''+tool[name]['version_line']+'\'\n')
+            if name=='wolf':
+                with p.open('a') as out:
+                    out.write("printf '%s\\n' 'paired with lupin 0.1.61 (reference interpreter), pin 5f1f1c949582f53121e4047bc83c86f23ff72240'\n")
+            p.chmod(0o755)
         (self.root/'.wolf-bin/std/STD-REV').write_text(tool['std']['rev']+'\n')
         target='x86_64-unknown-linux-gnu'
         (self.root/'.wolf-bin/STAMP').write_text(f"{target} wolf={tool['wolf'][target]} lupin={tool['lupin'][target]} std={tool['std']['rev']}\n")
@@ -112,7 +116,11 @@ def inventory():
 
 def cold_warm():
     with Fixture() as f:
-        f.pack(); before={p:sha(f.root/p) for p in ('.wolf-bin/wolf',str(f.prefix/'bin/ssh'),str(f.prefix/'libexec/sshd-session'))}
+        archive,_=f.pack(); canonical=archive.read_bytes()
+        for entry in f.manifest()['files']:
+            if entry['type']=='file': os.utime(f.root/entry['path'],(123456789,123456789))
+        f.pack(); assert archive.read_bytes()==canonical,'mtime changed the canonical archive'
+        before={p:sha(f.root/p) for p in ('.wolf-bin/wolf',str(f.prefix/'bin/ssh'),str(f.prefix/'libexec/sshd-session'))}
         shutil.rmtree(f.root/'.wolf-bin'); shutil.rmtree(f.root/f.prefix); (f.root/'.oracle/STAMP').unlink()
         f.helper('restore')
         assert all(sha(f.root/p)==value for p,value in before.items())
@@ -186,6 +194,11 @@ def save_fatal():
             f.helper('check-save',hit,ok=False)
         f.helper('check-save','true')
         archive,_=f.paths(); archive.unlink()
+        f.helper('check-save','true',ok=False)
+    with Fixture() as f:
+        f.pack(); receipt=f.root/'target/evidence/oracle-assets-produced.json'; expected=receipt.read_bytes()
+        (f.root/f.prefix/'libexec/additional-runtime-helper').write_text('different server payload\n')
+        f.pack(); receipt.write_bytes(expected)
         f.helper('check-save','true',ok=False)
 
 
