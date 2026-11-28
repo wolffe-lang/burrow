@@ -91,7 +91,7 @@ def local_identity(platform, image_identity):
                   oracle_pin_sha256=digest(ROOT / 'burrow-oracle.toml'),
                   image_identity=image_identity, platform=platform,
                   packager_sha256=digest(Path(__file__)))
-    key = hashlib.sha256(canonical(dict(schema=c['schema'], domain=c['identity_domain'], **inputs))).hexdigest()
+    key = hashlib.sha256(canonical(dict(schema=c['schema'], domain=c['identity_domain'], **{k: v for k, v in inputs.items() if k != 'oracle_pin_sha256'}))).hexdigest()
     return dict(**inputs, identity=key, cache_key=c['identity_domain'] + '-' + key,
                 cache_path=c['cache_directory'] + '/' + key)
 
