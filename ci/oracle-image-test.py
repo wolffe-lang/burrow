@@ -129,6 +129,7 @@ def warm():
         calls=f.data()["calls"]
         assert len([a for a in calls if a[0]=="load"])==1
         assert not any(a[0] in ("pull","build") for a in calls)
+        assert all("--pull=never" in a for a in calls if a[0]=="run"), "warm run may implicitly pull a missing image"
 
 
 def changed_recipe():
