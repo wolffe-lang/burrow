@@ -144,45 +144,47 @@ jobs:
       - name: Vectors regenerate byte for byte
         run: python3 -I tools/vectorgen.py --check src/kexvec/kexvec.lu && python3 -I tools/nistvec.py --check ci/vectors/nist-sha1.rsp src/sha1vec/sha1vec.lu
       - name: Format and both compiler tiers
+        id: build
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: tools/in-container sh -c 'tools/check-fmt && tools/build --all'
       - name: Unit rows on the checked machine, native and lupin
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container tools/check-test
       - name: Transport rows against the pinned sshd, native
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-transport --bin target/native/burrow
       - name: Transport rows against the pinned sshd, release
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-transport --bin target/release/burrow
       - name: Session rows against the pinned sshd, ssh and ssh-keygen, native
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-session --bin target/native/burrow
       - name: Session rows against the pinned sshd, ssh and ssh-keygen, release
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-session --bin target/release/burrow
       - name: Keystroke timing rows against the pinned ssh and sshd, native
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-session --bin target/native/burrow --timing
       - name: Keystroke timing rows against the pinned ssh and sshd, release
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-session --bin target/release/burrow --timing
       - name: Hostile-peer rows (tools/fakeserver.py), native
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-hostile --bin target/native/burrow
       - name: Hostile-peer rows (tools/fakeserver.py), release
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-hostile --bin target/release/burrow
       - name: Server rows against the pinned sshd, native
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-server --bin target/native/burrowd
       - name: Server rows against the pinned sshd, release
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-server --bin target/release/burrowd
       - name: Hostile-client rows (tools/fakeclient.py), native
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-server-hostile --bin target/native/burrowd
       - name: Hostile-client rows (tools/fakeclient.py), release
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-server-hostile --bin target/release/burrowd
       - name: A fresh checkout for the release path's dry run on the bare runner
         if: ${{ !cancelled() }}
