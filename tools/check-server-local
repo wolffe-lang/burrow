@@ -914,12 +914,12 @@ def main():
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--rows", nargs="+")
     a = ap.parse_args()
-    term = subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "check-local-term.py")])
-    if term.returncode:
-        return term.returncode
     safety = subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "check-local-safety-live.py")])
     if safety.returncode or a.self_test:
         return safety.returncode
+    term = subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "check-local-term.py")])
+    if term.returncode:
+        return term.returncode
     if not a.bin:
         ap.error("--bin is required unless --self-test is used")
     names = {fn.__name__.replace("_", "-") for fn in ROWS}
