@@ -21,6 +21,7 @@ def finish(rc=0, value=None):
  sys.exit(rc)
 if a[0]=="info":
  osname,arch=s["platform"].split("/")
+ if s.get("docker"): finish(value={"OSType":osname,"Architecture":{"amd64":"x86_64","arm64":"aarch64"}.get(arch,arch)})
  finish(value={"host":{"os":osname,"arch":arch}})
 if a[:2]==["image","inspect"]:
  image=s["images"].get(a[-1])
@@ -96,6 +97,12 @@ def identity():
         assert x["image"].endswith(":"+x["identity"])
         assert x["cache_key"].endswith(x["identity"])
         assert x["recipe_sha256"] and x["apt_snapshot"]=="20261101T000000Z"
+        f.set(docker=True)
+        assert f.identity()==x, "Docker and Podman disagree on the normalized platform"
+        output=f.root/"github-output"
+        f.helper("identity","--github-output",str(output))
+        written=dict(line.split("=",1) for line in output.read_text().splitlines())
+        assert all(written[k]==x[k] for k in ("cache_key","cache_path","image","identity"))
         f.env["BURROW_IMAGE"]="localhost/alternate-oracle"
         y=f.identity()
         assert y["identity"]==x["identity"], "image spelling changed recipe content identity"
@@ -150,13 +157,17 @@ def changed_platform():
 
 
 def corrupt():
-    for mutation in ("archive","identity","image-id","platform","label"):
+    for mutation in ("archive","same-size-archive","identity","image-id","platform","label"):
         with Fixture() as f:
             f.helper("ensure","--save-cache")
             x=f.identity(); directory=f.root/x["cache_path"]
             p=directory/"metadata.json"; meta=json.loads(p.read_text())
             if mutation=="archive":
                 with (directory/"image.tar").open("ab") as out: out.write(b"bad")
+            elif mutation=="same-size-archive":
+                archive=directory/"image.tar"
+                with archive.open("r+b") as out:
+                    out.seek(-1,2); out.write(bytes([1]))
             elif mutation=="identity": meta["identity"]="0"*64
             elif mutation=="image-id": meta["image_id"]="sha256:"+"0"*64
             elif mutation=="platform": meta["platform"]="linux/arm64"
