@@ -209,6 +209,10 @@ def wiring():
     assert 'name: Cache digest-pinned oracle and toolchain' not in text
     stage=text.index('tools/fetch-toolchain && tools/fetch-oracle')
     assert text.index('tools/oracle-assets restore')<stage<text.index('tools/oracle-assets pack')<text.index('tools/oracle-assets check-save')
+    for title in ('Require an exact-key server round-trip after save','Fail unless the saved payload matches the verified package'):
+        block=text.split('- name: '+title,1)[1].split('      - name:',1)[0]
+        assert 'continue-on-error' not in block,'save verification can be ignored'
+        assert "steps.oracle-assets-cache.outputs.cache-hit != 'true'" in block
 
 
 def main():
