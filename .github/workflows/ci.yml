@@ -101,6 +101,12 @@ jobs:
       - name: Stage digest-pinned toolchain and the OpenSSH oracle
         id: stage
         run: tools/in-container sh -c 'tools/fetch-toolchain && tools/fetch-oracle'
+      - name: Load the saved image without pull or build and verify the oracle offline
+        env:
+          SHELL: /bin/sh
+          HOME: ${{ github.workspace }}/target/oracle-image-engine-home
+          TMPDIR: ${{ github.workspace }}/target/tmp
+        run: python3 -I ci/oracle-image-engine-test.py
       - name: Vectors regenerate byte for byte
         run: python3 -I tools/vectorgen.py --check src/kexvec/kexvec.lu && python3 -I tools/nistvec.py --check ci/vectors/nist-sha1.rsp src/sha1vec/sha1vec.lu
       - name: Format and both compiler tiers
