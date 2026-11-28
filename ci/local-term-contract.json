@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "claim": "no-pty remote TERM termination, server signal report and client exit",
+  "signal": "TERM",
+  "origin": "self-raised by a test probe on the 0x03 byte the client forwarded",
+  "trigger_hex": "03",
+  "client_exit": 255,
+  "remote_pty": false,
+  "default_disposition": true,
+  "unblocked": true,
+  "required_rows": [
+    "local-term-byte-gate",
+    "local-term-start-facts",
+    "local-term-deadline",
+    "local-term-source-boundary",
+    "local-term-verdict",
+    "local-term-wired"
+  ]
+}
