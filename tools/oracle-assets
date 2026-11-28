@@ -325,7 +325,6 @@ def host_evidence():
 def in_image(command, x, stdout=None):
     # A warm job has never called pack. Establish host ownership before any
     # rootful image operation can create the receipt directory first.
-    host_evidence()
     subprocess.run(['/bin/sh', str(ROOT / 'tools/in-container'), 'python3', '-I', 'tools/oracle-assets', command, json.dumps(x)],
                    cwd=ROOT, stdout=stdout if stdout is not None else sys.stderr, check=True)
 
