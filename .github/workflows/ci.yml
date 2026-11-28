@@ -145,7 +145,6 @@ jobs:
         run: python3 -I tools/vectorgen.py --check src/kexvec/kexvec.lu && python3 -I tools/nistvec.py --check ci/vectors/nist-sha1.rsp src/sha1vec/sha1vec.lu
       - name: Format and both compiler tiers
         id: build
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: tools/in-container sh -c 'tools/check-fmt && tools/build --all'
       - name: Unit rows on the checked machine, native and lupin
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
