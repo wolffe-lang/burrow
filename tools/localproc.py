@@ -65,7 +65,7 @@ def darwin_argv(pid):
         raise OwnershipError("cannot size Darwin process argv")
     # KERN_PROCARGS2 limits the input length to KERN_ARGMAX. Extra padding
     # is not harmless spare capacity: Darwin rejects it with EINVAL.
-    capacity = argmax.value
+    capacity = argmax.value + 4096
     buf = ctypes.create_string_buffer(capacity)
     size = ctypes.c_size_t(capacity)
     mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2, exact PID
