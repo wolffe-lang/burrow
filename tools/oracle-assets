@@ -160,7 +160,7 @@ def required_members(files):
 
 
 def inventory(base):
-    roots = asset_roots()
+    roots = (*asset_roots(), '.oracle/build')
     if (base / '.oracle').is_symlink():
         raise Invalid('oracle parent is a symbolic link')
     found = []
