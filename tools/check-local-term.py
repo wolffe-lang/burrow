@@ -16,6 +16,8 @@ import sys
 import tempfile
 import time
 import tty
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 NONCE = '0123456789abcdef01234567'
@@ -184,6 +186,13 @@ def wired():
     for token in ('def local_no_pty_term(', 'def local_no_pty_term_system(', 'local-term-probe.c', 'check-local-term.py', 'ci/local-term-contract.json'):
         assert token in source,'missing TERM entrypoint wiring: '+token
     assert 'def local_signal(' in source and 'def local_tty(' in source,'existing INT witnesses removed'
+    m=load('term_wiring_tool',ROOT/'tools/check-server-local'); calls=[]
+    def run(argv,**kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=17 if str(argv[2]).endswith('check-local-term.py') else 0)
+    with patch('sys.argv',['check-server-local','--bin','unused']),patch('subprocess.run',side_effect=run):
+        rc=m.main()
+    assert rc==17 and len(calls)==2 and str(calls[0][2]).endswith('check-local-safety-live.py') and str(calls[1][2]).endswith('check-local-term.py'),'TERM guard exit or existing safety-first wiring was lost'
 
 
 def main():
