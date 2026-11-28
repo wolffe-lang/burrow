@@ -85,6 +85,10 @@ class Local:
         r = run([cc, "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
                  str(ROOT / "tools" / "local-signal-probe.c"), "-o", str(self.probe)], env=self.env())
         check(r[0] == 0, f"signal probe does not compile: {r[2][-500:]!r}")
+        self.term_probe = WORK / "local-term-probe"
+        r = run([cc, "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
+                 str(ROOT / "tools" / "local-term-probe.c"), "-o", str(self.term_probe)], env=self.env())
+        check(r[0] == 0, f"self-raised TERM probe does not compile: {r[2][-500:]!r}")
         self.keygen(WORK / "host", "host")
         self.keygen(self.home / ".ssh" / "id_ed25519", "user")
         shutil.copyfile(self.home / ".ssh" / "id_ed25519.pub", self.home / ".ssh" / "authorized_keys")
@@ -166,7 +170,24 @@ def local_cat_64m():
 @row
 def local_signal():
     signal_terminal()
-    return "terminal byte 0x03, default-disposition INT, exit 255; live no-pty TERM not witnessed"
+    return "terminal byte 0x03, default-disposition INT, exit 255"
+
+
+@row
+def local_no_pty_term():
+    no_pty_term()
+    return "no pty; TERM self-raised by a test probe on the 0x03 byte the client forwarded; exit 255"
+
+
+@row
+def local_no_pty_term_system():
+    check(os.path.exists(SYSTEM_SSH), f"no {SYSTEM_SSH} on this host")
+    version = subprocess.run([SYSTEM_SSH, "-V"], capture_output=True, text=True).stderr.strip()
+    argv = [SYSTEM_SSH, "-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i",
+            str(L.home / ".ssh" / "id_ed25519"), "-o", f"UserKnownHostsFile={L.home / '.ssh' / 'known_hosts'}",
+            "-o", "StrictHostKeyChecking=yes", "-p", str(L.port), "-l", L.user, "127.0.0.1"]
+    no_pty_term(argv)
+    return f"no pty; TERM self-raised by a test probe on the 0x03 byte the client forwarded; exit 255 ({version})"
 
 
 @row
@@ -500,6 +521,70 @@ def restored(name, r):
           f"{name}: the terminal was left changed: before {r[2]}, after {r[3]}; transcript {r[1][-200:]!r}")
 
 
+def term_contract():
+    contract = json.loads((ROOT / "ci/local-term-contract.json").read_text())
+    check(contract.get("schema") == 1 and contract.get("signal") == "TERM"
+          and contract.get("origin") == "self-raised by a test probe on the 0x03 byte the client forwarded"
+          and contract.get("trigger_hex") == "03" and contract.get("client_exit") == 255
+          and contract.get("remote_pty") is False and contract.get("default_disposition") is True
+          and contract.get("unblocked") is True, "unsupported no-pty TERM contract")
+    return contract
+
+
+def judge_no_pty_term(result, nonce, logs, forwarded):
+    contract = term_contract()
+    rc, transcript = result[:2]
+    check(rc == contract["client_exit"], f"no-pty TERM client exit {rc}; transcript {transcript[-400:]!r}")
+    check(len(forwarded) == 1 and forwarded[0].get("nonce") == nonce
+          and forwarded[0].get("hex") == contract["trigger_hex"], "TERM trigger was not the one forwarded 0x03 byte")
+    check(not any(marker in transcript for marker in (b"TERM_DEADLINE", b"TERM_REFUSED", b"TERM_RETURNED")),
+          "normal probe failure/deadline is not a TERM witness")
+    ready = re.findall(rb"TERM_READY " + re.escape(nonce.encode())
+                       + rb" pid=([1-9][0-9]*) no_pty=1 default=1 unblocked=1\n", transcript)
+    raised = re.findall(rb"TERM_SELF_RAISE " + re.escape(nonce.encode())
+                        + rb" pid=([1-9][0-9]*) byte=03 signal=TERM\n", transcript)
+    check(len(ready) == len(raised) == 1 and ready[0] == raised[0]
+          and transcript.count(b"TERM_READY ") == transcript.count(b"TERM_SELF_RAISE ") == 1,
+          "missing, duplicate or mismatched no-pty/default/unblocked self-raised TERM facts")
+    check(len(logs) == 1 and re.search(r"(?:^| )signal TERM(?: |$)", logs[0]) is not None
+          and " status " not in logs[0], f"no unique server signal TERM record: {logs}")
+    restored("no-pty self-raised TERM", result)
+    return int(ready[0])
+
+
+def no_pty_term(argv=None):
+    contract = term_contract()
+    nonce = secrets.token_hex(12)
+    marker = ("TERM_READY " + nonce + " pid=").encode()
+    before_logs = len(L.lines())
+    forwarded = []
+    def raw(fd):
+        import tty
+        tty.setraw(fd)
+    def trigger(master, slave):
+        byte = bytes.fromhex(contract["trigger_hex"])
+        os.write(master, byte)
+        forwarded.append({"nonce": nonce, "hex": byte.hex()})
+        L.lifecycle.append({"event": "terminal-byte", "nonce": nonce, "hex": byte.hex(),
+                            "claim": contract["origin"], "remote_pty": False})
+    command = "exec " + shlex.quote(str(L.term_probe)) + " " + shlex.quote(nonce)
+    args = ["-T"] + (["127.0.0.1"] if argv is None else []) + [command]
+    result = on_terminal(args, steps=[(marker, trigger)], modes=raw, argv=argv)
+    settled(L.proc.pid)
+    logs = L.lines()[before_logs:]
+    pid = judge_no_pty_term(result, nonce, logs, forwarded)
+    if sys.platform.startswith("linux"):
+        check(not pathlib.Path(f"/proc/{pid}").exists(), f"TERM probe PID {pid} was not reaped")
+    else:
+        observation = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "pid="], capture_output=True, text=True)
+        check(not observation.stdout.strip(), f"TERM probe PID {pid} remains")
+    L.lifecycle.append({"event": "probe-witness", "pid": pid, "nonce": nonce, "signal": "TERM",
+                        "self_raised": True, "remote_pty": False, "default": True, "unblocked": True,
+                        "reaped": True, "client_rc": result[0], "server_log": logs[0], "terminal_restored": True,
+                        "client": "burrow" if argv is None else "system-ssh"})
+    return result
+
+
 def signal_probe_command(nonce):
     return "exec " + shlex.quote(str(L.probe)) + " " + shlex.quote(nonce)
 
@@ -829,6 +914,9 @@ def main():
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--rows", nargs="+")
     a = ap.parse_args()
+    term = subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "check-local-term.py")])
+    if term.returncode:
+        return term.returncode
     safety = subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "check-local-safety-live.py")])
     if safety.returncode or a.self_test:
         return safety.returncode
