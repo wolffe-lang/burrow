@@ -70,7 +70,10 @@ def main():
     for name in ('HOME', 'TMPDIR'): Path(os.environ[name]).mkdir(parents=True, exist_ok=True)
     helper = [sys.executable, '-I', str(ROOT / 'tools/oracle-assets')]
     m = module(); prefix = m['pins']()[2]
-    # The job has staged and packaged its assets before this witness.
+    evidence = m['host_evidence']()
+    inherited = (evidence / 'oracle-assets-produced.json').exists()
+    print('PASS asset-engine-host-receipt-parent inherited-cold-receipt=' + str(inherited).lower(), flush=True)
+    # Both a cold package and a fresh warm restore must support this witness.
     x = json.loads(subprocess.check_output([*helper, 'identity'], cwd=ROOT, text=True))
     archive = ROOT / x['cache_path'] / 'assets.tar'
     baseline = m['digest'](archive)

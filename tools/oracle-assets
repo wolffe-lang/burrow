@@ -312,7 +312,20 @@ def validate_cache(x):
     return m, manifest
 
 
+def host_evidence():
+    evidence = ROOT / 'target/evidence'
+    for p in (ROOT / 'target', evidence):
+        if p.is_symlink(): raise Invalid('host evidence parent is a symbolic link')
+    evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if evidence.stat().st_uid != os.geteuid() or not os.access(evidence, os.W_OK):
+        raise Invalid('host evidence directory is not owned/writable by the host caller')
+    return evidence
+
+
 def in_image(command, x, stdout=None):
+    # A warm job has never called pack. Establish host ownership before any
+    # rootful image operation can create the receipt directory first.
+    host_evidence()
     subprocess.run(['/bin/sh', str(ROOT / 'tools/in-container'), 'python3', '-I', 'tools/oracle-assets', command, json.dumps(x)],
                    cwd=ROOT, stdout=stdout if stdout is not None else sys.stderr, check=True)
 
@@ -330,10 +343,14 @@ def pack(x):
                  archive_sha256=digest(temporary), inventory_sha256=hashlib.sha256(canonical(manifest)).hexdigest())
         temporary.replace(archive)
         metadata.write_bytes(canonical(m) + b'\n'); metadata.chmod(0o600)
-        evidence = ROOT / 'target/evidence'
-        if evidence.is_symlink(): raise Invalid('evidence parent is a symbolic link')
-        evidence.mkdir(parents=True, exist_ok=True)
-        (evidence / 'oracle-assets-produced.json').write_bytes(canonical(m) + b'\n')
+        evidence = host_evidence()
+        fd, receipt_name = tempfile.mkstemp(prefix='oracle-assets-produced-', suffix='.json', dir=evidence)
+        receipt = Path(receipt_name)
+        try:
+            with os.fdopen(fd, 'wb') as out: out.write(canonical(m) + b'\n')
+            receipt.replace(evidence / 'oracle-assets-produced.json')
+        finally:
+            receipt.unlink(missing_ok=True)
         validate_cache(x)
         print(f"PASS asset-cache-pack bytes={m['archive_bytes']} files={len(manifest['files'])} sha256={m['archive_sha256']}")
     finally:
