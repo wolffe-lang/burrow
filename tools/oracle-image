@@ -87,9 +87,10 @@ def identity(engine, c):
     name = os.environ.get("BURROW_IMAGE", "localhost/burrow-oracle")
     if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*", name):
         raise Invalid("invalid oracle image name")
+    namespace = hashlib.sha256(name.encode()).hexdigest()
     return dict(**inputs, identity=key, image=name + ":" + key,
-                cache_key=c["identity_domain"] + "-" + system + "-" + arch + "-" + key,
-                cache_path=c["cache_directory"] + "/" + key)
+                cache_key=c["identity_domain"] + "-" + system + "-" + arch + "-" + namespace + "-" + key,
+                cache_path=c["cache_directory"] + "/" + namespace + "/" + key)
 
 
 def image_id(value):
@@ -121,7 +122,7 @@ def inspect(engine, c, x):
 
 def paths(c, x):
     directory = ROOT / x["cache_path"]
-    for part in (ROOT / "target", ROOT / c["cache_directory"], directory):
+    for part in (ROOT / "target", ROOT / c["cache_directory"], directory.parent, directory):
         if part.is_symlink():
             raise Invalid("cache directory must not be a symlink")
     return directory, directory / "image.tar", directory / "metadata.json"
