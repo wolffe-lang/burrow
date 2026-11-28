@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
         if (count < 0 && errno == EINTR) continue;
         if (count < 0) return refuse("poll");
         if (count == 0) break;
-        if (read(0, &byte, 1) != 1 || byte != 0x03) return refuse("wrong-or-absent-byte");
+        if (read(0, &byte, 1) != 1 || byte != 0x04) return refuse("wrong-or-absent-byte");
         printf("TERM_SELF_RAISE %s pid=%ld byte=03 signal=TERM\n", argv[1], (long)getpid());
         if (fflush(stdout) != 0) return 90;
         (void)raise(SIGTERM);
