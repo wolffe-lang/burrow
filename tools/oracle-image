@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Identify, restore and save the recipe-only oracle image, never a row's volumes.
+
+`identity --github-output FILE` supplies the exact cache key/path. `ensure
+--save-cache` restores a valid archive or builds a cold image and saves it.
+`restore` is load-only: it cannot pull or build. Ordinary in-container calls
+use `ensure` without repeatedly saving/hashing a large archive.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import tomllib
+
+ROOT = Path(__file__).resolve().parent.parent
+MAX_ARCHIVE = 8 * 1024**3
+
+
+class Invalid(Exception):
+    pass
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def log(message):
+    print("oracle-image: " + message, file=sys.stderr, flush=True)
+
+
+def run(engine, args, capture=False):
+    p = subprocess.run([engine, *args], cwd=ROOT,
+                       stdout=subprocess.PIPE if capture else sys.stderr,
+                       stderr=subprocess.PIPE if capture else sys.stderr,
+                       text=True)
+    if p.returncode:
+        detail = (p.stderr or "").strip() if capture else "see engine output"
+        raise Invalid(f"engine {args[0]} exit={p.returncode}: {detail}")
+    return p.stdout
+
+
+def architecture(value):
+    return {"x86_64": "amd64", "aarch64": "arm64"}.get(value, value)
+
+
+def contract():
+    c = json.loads((ROOT / "ci/oracle-image-contract.json").read_text())
+    required = dict(schema=1, identity_domain="burrow-oracle-image-v1",
+                    identity_inputs=["recipe_sha256", "apt_snapshot", "platform"],
+                    archive_format="docker-archive",
+                    image_label="org.wolffe-lang.burrow.oracle-identity",
+                    cache_directory="target/oracle-image-cache",
+                    warm_policy="load-and-verify-without-pull-or-build")
+    if any(c.get(k) != v for k, v in required.items()):
+        raise Invalid("unsupported oracle-image contract")
+    return c
+
+
+def identity(engine, c):
+    info = json.loads(run(engine, ["info", "--format", "{{json .}}"], capture=True))
+    host = info.get("host", {})
+    system = host.get("os", info.get("OSType"))
+    arch = architecture(host.get("arch", info.get("Architecture")))
+    if system != "linux" or arch not in ("amd64", "arm64"):
+        raise Invalid(f"unsupported engine platform {system!r}/{arch!r}")
+    snapshot = tomllib.loads((ROOT / "burrow-oracle.toml").read_text())["apt_snapshot"]
+    if not isinstance(snapshot, str) or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", snapshot):
+        raise Invalid("invalid apt snapshot")
+    inputs = dict(recipe_sha256=digest(ROOT / "ci/oracle.Containerfile"),
+                  apt_snapshot=snapshot, platform=system + "/" + arch)
+    key = hashlib.sha256(canonical(dict(domain=c["identity_domain"], schema=c["schema"], **inputs))).hexdigest()
+    name = os.environ.get("BURROW_IMAGE", "localhost/burrow-oracle")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*", name):
+        raise Invalid("invalid oracle image name")
+    return dict(**inputs, identity=key, image=name + ":" + key,
+                cache_key=c["identity_domain"] + "-" + system + "-" + arch + "-" + key,
+                cache_path=c["cache_directory"] + "/" + key)
+
+
+def image_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", value):
+        raise Invalid("invalid image id")
+    return "sha256:" + value.removeprefix("sha256:")
+
+
+def inspect(engine, c, x):
+    p = subprocess.run([engine, "image", "inspect", x["image"]], cwd=ROOT,
+                       capture_output=True, text=True)
+    if p.returncode:
+        # Missing is a cold path; daemon/permission/malformed errors are not.
+        missing = ("no such image", "image not known", "image does not exist")
+        if any(text in p.stderr.lower() for text in missing):
+            return None
+        raise Invalid(f"image inspect exit={p.returncode}: {p.stderr.strip()}")
+    data = json.loads(p.stdout)
+    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+        raise Invalid("image inspect did not return exactly one image")
+    image = data[0]
+    if image.get("Config", {}).get("Labels", {}).get(c["image_label"]) != x["identity"]:
+        raise Invalid("image recipe identity label mismatch")
+    actual = image.get("Os", "") + "/" + str(architecture(image.get("Architecture")))
+    if actual != x["platform"]:
+        raise Invalid("image platform mismatch")
+    return image_id(image.get("Id"))
+
+
+def paths(c, x):
+    directory = ROOT / x["cache_path"]
+    for part in (ROOT / "target", ROOT / c["cache_directory"], directory):
+        if part.is_symlink():
+            raise Invalid("cache directory must not be a symlink")
+    return directory, directory / "image.tar", directory / "metadata.json"
+
+
+def cached(c, x):
+    directory, archive, metadata = paths(c, x)
+    if not archive.exists() and not metadata.exists():
+        return None
+    if archive.is_symlink() or metadata.is_symlink() or not archive.is_file() or not metadata.is_file():
+        raise Invalid("incomplete or symlinked image cache")
+    if metadata.stat().st_size > 65536:
+        raise Invalid("oversized cache metadata")
+    m = json.loads(metadata.read_text())
+    fields = ("identity", "recipe_sha256", "apt_snapshot", "platform", "image")
+    if any(m.get(k) != x[k] for k in fields) or m.get("schema") != c["schema"] or m.get("format") != c["archive_format"]:
+        raise Invalid("cache metadata identity/platform/format mismatch")
+    image_id(m.get("image_id"))
+    size = archive.stat().st_size
+    if not 0 < size <= MAX_ARCHIVE or type(m.get("archive_bytes")) is not int or m["archive_bytes"] != size:
+        raise Invalid("cache archive size mismatch")
+    if digest(archive) != m.get("archive_sha256"):
+        raise Invalid("cache archive digest mismatch")
+    # Read only a bounded manifest, never extract cached paths into the checkout.
+    with tarfile.open(archive, "r:") as t:
+        found = None
+        for index, item in enumerate(t):
+            if index >= 10000:
+                raise Invalid("too many archive entries")
+            if item.name == "manifest.json":
+                if found is not None or not item.isfile() or item.size > 1024**2:
+                    raise Invalid("invalid archive manifest")
+                found = json.load(t.extractfile(item))
+        if not isinstance(found, list) or len(found) != 1 or found[0].get("RepoTags") != [x["image"]]:
+            raise Invalid("archive does not contain exactly the expected image")
+    return m
+
+
+def restore(engine, c, x):
+    m = cached(c, x)
+    if m is None:
+        raise Invalid("image cache miss (restore cannot pull or build)")
+    start = time.monotonic()
+    run(engine, ["load", "-i", str(paths(c, x)[1])])
+    actual = inspect(engine, c, x)
+    if actual != m["image_id"]:
+        raise Invalid("loaded image id does not match cache metadata")
+    log(f"loaded {m['archive_bytes']} bytes in {time.monotonic()-start:.3f}s; identity={x['identity']} image={actual}")
+    return actual
+
+
+def build(engine, c, x):
+    recipe = ROOT / "ci/oracle.Containerfile"
+    bases = re.findall(r"^FROM\s+(\S+)\s*$", recipe.read_text(), re.M)
+    if len(bases) != 1 or not re.fullmatch(r"[^\s]+@sha256:[0-9a-f]{64}", bases[0]):
+        raise Invalid("recipe must have one digest-pinned base")
+    subprocess.run([sys.executable, "-I", str(ROOT / "ci/fetch-retry"), "run",
+                    "the base image " + bases[0], "--", engine, "pull", "-q", bases[0]],
+                   cwd=ROOT, stdout=sys.stderr, check=True)
+    limits = []
+    memory = os.environ.get("BURROW_BUILD_MEMORY")
+    if memory:
+        if not re.fullmatch(r"[1-9][0-9]*[mg]", memory):
+            raise Invalid("invalid BURROW_BUILD_MEMORY")
+        limits = ["--memory", memory, "--memory-swap", memory]
+    run(engine, ["build", *limits, "--platform", x["platform"], "--build-arg", "SNAPSHOT=" + x["apt_snapshot"],
+                 "--label", c["image_label"] + "=" + x["identity"], "-t", x["image"], "-f", str(recipe), str(ROOT / "ci")])
+    actual = inspect(engine, c, x)
+    if actual is None:
+        raise Invalid("build did not produce the expected image")
+    log("built identity=" + x["identity"] + " image=" + actual)
+    return actual
+
+
+def save(engine, c, x, actual):
+    previous = cached(c, x)
+    if previous:
+        if previous["image_id"] != actual:
+            raise Invalid("existing cache and local image id disagree")
+        return
+    directory, archive, metadata = paths(c, x)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, name = tempfile.mkstemp(prefix="image-", suffix=".tar", dir=directory)
+    os.close(fd)
+    temporary = Path(name)
+    meta_tmp = None
+    try:
+        start = time.monotonic()
+        run(engine, ["save", "-o", str(temporary), x["image"]])
+        size = temporary.stat().st_size
+        if not 0 < size <= MAX_ARCHIVE:
+            raise Invalid("saved archive is empty or too large")
+        fields = ("identity", "recipe_sha256", "apt_snapshot", "platform", "image")
+        m = {k: x[k] for k in fields}
+        m.update(schema=c["schema"], format=c["archive_format"], image_id=actual,
+                 archive_bytes=size, archive_sha256=digest(temporary))
+        fd, name = tempfile.mkstemp(prefix="metadata-", suffix=".json", dir=directory)
+        meta_tmp = Path(name)
+        with os.fdopen(fd, "w") as out:
+            json.dump(m, out, sort_keys=True); out.write("\n")
+        temporary.replace(archive)
+        meta_tmp.replace(metadata)
+        cached(c, x)
+        log(f"saved {size} bytes in {time.monotonic()-start:.3f}s; archive-sha256={m['archive_sha256']}")
+    finally:
+        temporary.unlink(missing_ok=True)
+        if meta_tmp:
+            meta_tmp.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("identity", "ensure", "restore", "save"))
+    parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--save-cache", action="store_true")
+    args = parser.parse_args()
+    engine = os.environ.get("BURROW_ENGINE", "podman")
+    c = contract()
+    x = identity(engine, c)
+    if args.command == "identity":
+        if args.github_output:
+            with args.github_output.open("a") as out:
+                for k in ("cache_key", "cache_path", "image", "identity"):
+                    out.write(k + "=" + x[k] + "\n")
+        print(json.dumps(x, sort_keys=True))
+        return
+    actual = inspect(engine, c, x)
+    if actual is None:
+        if args.command == "save":
+            raise Invalid("cannot save a missing image")
+        directory, archive, metadata = paths(c, x)
+        if args.command == "restore" or archive.exists() or metadata.exists():
+            actual = restore(engine, c, x)
+        else:
+            actual = build(engine, c, x)
+    if args.command == "save" or args.save_cache:
+        save(engine, c, x, actual)
+    print(x["image"])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Invalid, OSError, ValueError, KeyError, TypeError, AttributeError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        print("FAIL oracle-image " + str(error), file=sys.stderr)
+        sys.exit(1)

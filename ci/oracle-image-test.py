@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Hermetic oracle-image identity/cache rows; the engine is a recording fake."""
-import copy
 import io
 import json
 import os
@@ -24,7 +23,9 @@ if a[0]=="info":
  osname,arch=s["platform"].split("/")
  finish(value={"host":{"os":osname,"arch":arch}})
 if a[:2]==["image","inspect"]:
- image=s["images"].get(a[-1]); finish(0 if image else 1,[image] if image else None)
+ image=s["images"].get(a[-1])
+ if not image: print("Error: no such image",file=sys.stderr)
+ finish(0 if image else 1,[image] if image else None)
 if a[0] in ("build","pull") and s.get("offline"):
  finish(91)
 if a[0]=="pull": finish()
@@ -163,12 +164,14 @@ def corrupt():
                 item["image"]["Config"]["Labels"]={}
                 with tarfile.open(directory/"image.tar","w") as t:
                     data=json.dumps(item).encode(); h=tarfile.TarInfo("fake-image.json"); h.size=len(data); t.addfile(h,io.BytesIO(data))
-                    data=b'[]'; h=tarfile.TarInfo("manifest.json"); h.size=len(data); t.addfile(h,io.BytesIO(data))
+                    data=json.dumps([{"RepoTags":[x["image"]],"Config":"config.json","Layers":[]}]).encode(); h=tarfile.TarInfo("manifest.json"); h.size=len(data); t.addfile(h,io.BytesIO(data))
                 meta["archive_sha256"]=hashlib.sha256((directory/"image.tar").read_bytes()).hexdigest()
             p.write_text(json.dumps(meta))
             f.set(images={},calls=[],offline=True)
             f.helper("restore",ok=False)
             assert not any(a[0] in ("pull","build") for a in f.data()["calls"])
+            if mutation in ("image-id","label"):
+                assert any(a[0]=="load" for a in f.data()["calls"]), "post-load identity check was not reached"
 
 
 def oracle_digests():
