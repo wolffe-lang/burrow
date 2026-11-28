@@ -63,6 +63,7 @@ jobs:
       - run: python3 -I ci/tiers-test.py
       - run: python3 -I ci/fetch-retry-test.py
       - run: python3 -I ci/oracle-image-test.py
+      - run: python3 -I ci/oracle-assets-test.py
       - run: python3 -I tools/vectorgen.py --check src/kexvec/kexvec.lu
       - run: python3 -I tools/nistvec.py --check ci/vectors/nist-sha1.rsp src/sha1vec/sha1vec.lu
   linux:
@@ -74,13 +75,6 @@ jobs:
       BURROW_ENGINE: docker
     steps:
       - uses: actions/checkout@v4
-      - name: Cache digest-pinned oracle and toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            .wolf-bin
-            .oracle
-          key: burrow-linux-${{ hashFiles('wolf-toolchain.toml', 'burrow-oracle.toml', 'ci/oracle.Containerfile', 'tools/fetch-oracle') }}
       - name: Identify the pinned recipe, snapshot and engine platform
         id: oracle-image-identity
         run: tools/oracle-image identity --github-output "$GITHUB_OUTPUT"
@@ -98,9 +92,43 @@ jobs:
         with:
           path: ${{ steps.oracle-image-identity.outputs.cache_path }}
           key: ${{ steps.oracle-image-identity.outputs.cache_key }}
+      - name: Identify the pinned staged-asset archive
+        id: oracle-assets-identity
+        run: tools/oracle-assets identity --github-output "$GITHUB_OUTPUT"
+      - name: Restore the exact staged-asset archive
+        id: oracle-assets-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.oracle-assets-identity.outputs.cache_path }}
+          key: ${{ steps.oracle-assets-identity.outputs.cache_key }}
+      - name: Validate and install cached assets inside the image
+        if: ${{ steps.oracle-assets-cache.outputs.cache-hit == 'true' }}
+        run: tools/oracle-assets restore
       - name: Stage digest-pinned toolchain and the OpenSSH oracle
         id: stage
         run: tools/in-container sh -c 'tools/fetch-toolchain && tools/fetch-oracle'
+      - name: Package verified installed assets without build scratch
+        if: ${{ steps.oracle-assets-cache.outputs.cache-hit != 'true' }}
+        run: tools/oracle-assets pack
+      - name: Save the staged-asset archive before the suites
+        if: ${{ steps.oracle-assets-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.oracle-assets-identity.outputs.cache_path }}
+          key: ${{ steps.oracle-assets-identity.outputs.cache_key }}
+      - name: Require an exact-key server round-trip after save
+        if: ${{ steps.oracle-assets-cache.outputs.cache-hit != 'true' }}
+        id: oracle-assets-saved
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.oracle-assets-identity.outputs.cache_path }}
+          key: ${{ steps.oracle-assets-identity.outputs.cache_key }}
+          fail-on-cache-miss: true
+      - name: Fail unless the saved payload matches the verified package
+        if: ${{ steps.oracle-assets-cache.outputs.cache-hit != 'true' }}
+        env:
+          CACHE_HIT: ${{ steps.oracle-assets-saved.outputs.cache-hit }}
+        run: tools/oracle-assets check-save "$CACHE_HIT"
       - name: Load the saved image without pull or build and verify the oracle offline
         env:
           SHELL: /bin/sh
