@@ -585,6 +585,9 @@ fn turn_once(
         // §5.3). Nothing is kept, so the window stays the bound.
         schannel.consumed(mut ch, pending.len)
         (mut pending).reset()
+        if schannel.tells_eow(transport.peer_software(c)) {
+            transport.write(mut c, schannel.eow_msg(mut ch))?
+        }
         let adj = schannel.adjust_msg(mut ch)
         if adj.len > 0 {
             transport.write(mut c, adj)?
