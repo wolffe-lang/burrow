@@ -44,8 +44,8 @@ clone, fetch and push byte for byte as the pinned `ssh` does
 | `src/kex` | KEXINIT, negotiation, `curve25519-sha256`, the exchange hash, key derivation |
 | `src/hostkey` | the `ssh-ed25519` host key, its signature on H, its fingerprint, known_hosts (plain and hashed, markers, appended lines) |
 | `src/sha1` | SHA-1 and HMAC-SHA1 for hashed known_hosts names only; replaced by wolf-std's when wolf-std#131 lands |
-| `src/keyfile` | OpenSSH's private key format (`openssh-key-v1`) for unencrypted Ed25519 keys; the public line |
-| `src/auth` | `publickey` authentication (RFC 4252 §7), `server-sig-algs`, the banner |
+| `src/keyfile` | OpenSSH's private key format (`openssh-key-v1`) for unencrypted Ed25519 keys; the public line; the public half of a file others can read (its `.pub`, else its header, read to the end of the public key and no further) |
+| `src/auth` | `publickey` authentication (RFC 4252 §7), `server-sig-algs`, the banner; a key file others can read offered and passed over as the pinned `ssh` does |
 | `src/channel` | one `session` channel (RFC 4254) as a state machine with no I/O |
 | `src/session` | the session's I/O: stdin, stdout, stderr and the socket, a region per turn; the pty request, the local terminal raw and put back, window changes, the escape character (B8) |
 | `src/entropy` | random bytes from `/dev/urandom` |
@@ -188,7 +188,7 @@ the reason code below when the connection can still carry one, and exits 255.
 | `auth_no_publickey`, `auth_partial` | USERAUTH_FAILURE lists no `publickey`, or says partial success (burrow does one method) | 14 |
 | `auth_sig_alg_unsupported` | the server's `server-sig-algs` lacks `ssh-ed25519`: no request is sent | 14 |
 | `auth_success_unrequested` | USERAUTH_SUCCESS in answer to a query, or before any request | 2 |
-| `key_unreadable`, `key_malformed`, `key_encrypted`, `key_count`, `key_checkint`, `key_unsupported`, `key_mismatch`, `key_permissions` | an identity file that cannot be used: refused before any connection, and no key byte printed | (no connection) |
+| `key_unreadable`, `key_malformed`, `key_encrypted`, `key_count`, `key_checkint`, `key_unsupported`, `key_mismatch` | an identity file that cannot be used: refused before any connection, and no key byte printed (a file others can read is not refused here: the login passes over it, with the pinned `ssh`'s lines) | (no connection) |
 | `channel_open_failed`, `exec_refused`, `shell_refused` | the server refuses the session channel, the command or the shell | 2 |
 | `channel_unknown` | a message for a channel burrow did not open | 2 |
 | `channel_closed` | data after the server's EOF or CLOSE (never written out) | 2 |
