@@ -17,8 +17,9 @@
 //! **Requests on the channel** (§5.4): `env` (§6.4) for the names burrowd
 //! accepts (R-bw04-4: `GIT_PROTOCOL` only) before the program starts;
 //! `exec` or `shell` (§6.5) once, whichever comes first (px112: the shell
-//! runs with no pty); `eow@openssh.com` (`PROTOCOL` §2.1: no more input to
-//! the program); `break` taken and ignored.
+//! runs with no pty); `eow@openssh.com` (`PROTOCOL` §2.1: the client takes
+//! no more output, so the session sends none; its data is still the
+//! program's input; on a pty taken and ignored); `break` taken and ignored.
 //!
 //! **A pty** (bw06; §6.2, §6.7, §8): `pty-req` is parsed (TERM, the size in
 //! characters and pixels, the encoded modes, `src/ttymodes`) and, where the
