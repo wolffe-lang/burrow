@@ -387,14 +387,222 @@ def key_rsa():
 
 @row
 def key_permissions():
+    """A key file others can read, which the server would take: burrow prints what the pinned ssh prints and exits
+    as it does (ci/readable-key-contract.json); burrow's own `burrow: <name>:` lines are set aside."""
     d = run_dir("key-permissions")
+    env = {"SHELL": "/bin/sh"}
     with Server(d) as s:
         kh = known(d, s)
         os.chmod(d / "id_user", 0o644)
-        rb = burrow(d, common(s, kh, d / "id_user") + ["127.0.0.1", "true"])
-        rs = ssh(d, common(s, kh, d / "id_user") + ["127.0.0.1", "true"])
-    refused(rb, "key_permissions")
-    check(rs[0] == 255 and b"bad permissions" in rs[2], f"ssh exit {rs[0]}: {tail(rs[2])}")
+        args = common(s, kh, d / "id_user") + ["127.0.0.1", "true"]
+        rb = proc([str(as_ssh(d)), "-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"] + args,
+                  env=envfor(d, env))
+        rs = ssh(d, args, env=env)
+    compare(d, evidence_text(f"burrow exit {rb[0]} stderr {rb[2]!r}\nssh exit {rs[0]} stderr {rs[2]!r}\n"))
+    check(rs[0] == 255 and b"bad permissions" in rs[2], f"harness: ssh exit {rs[0]}: {tail(rs[2])}")
+    check((rb[0], rb[1], mirrored_only(rb[2])) == rs[:3], f"burrow: {first_difference(rb, rs)}")
+
+
+# ---- a key file others can read -----------------------------------------------------------
+# ci/readable-key-contract.json: burrow refuses such a key, not the session, as the pinned ssh does. In each
+# shape both clients run the same arguments, under SHELL=/bin/sh, a scratch HOME and `-F none`. `takes` would
+# take every readable key and `good`; `refuses` takes only `good`.
+READABLE_SHAPES = {
+    "a1": ("takes", ["loose"]), "a2": ("refuses", ["loose"]), "a3": ("takes", ["m640"]), "a4": ("takes", ["m1644"]),
+    "b1": ("takes", ["loose", "good"]), "b2": ("refuses", ["loose", "good"]), "b3": ("takes", ["good", "loose"]),
+    "c1": ("takes", ["nopub"]), "c2": ("refuses", ["nopub"]), "c3": ("takes", ["enc"]), "c4": ("takes", ["mism"]),
+    "c5": ("refuses", ["mism"]), "c6": ("takes", ["badpub"]), "c7": ("takes", ["gpub"]),
+    "c8": ("takes", ["garbage"]), "c9": ("refuses", ["garbage"]), "c10": ("takes", ["garbage", "loose"]),
+    "c11": ("refuses", ["garbage", "good"]),
+    "d1": ("takes", ["loose", "loose"]), "d2": ("takes", ["loose", "dupa"]),
+    "e1": (None, ["loose"]),
+    "f1": ("takes", ["loose"]), "f2": ("takes", ["nopub"]), "f3": ("takes", ["loose", "good"]),
+}
+# How often the pinned ssh prints `This private key will be ignored.` in each shape, as observed: a shape the
+# pinned ssh no longer answers this way is the harness's failure, not burrow's.
+READABLE_IGNORED = {"a1": 1, "a2": 0, "a3": 1, "a4": 1, "b1": 1, "b2": 0, "b3": 0, "c1": 1, "c2": 0, "c3": 1,
+                    "c4": 1, "c5": 0, "c6": 1, "c7": 1, "c8": 1, "c9": 1, "c10": 2, "c11": 1, "d1": 1, "d2": 2,
+                    "e1": 0, "f1": 1, "f2": 1, "f3": 1}
+
+
+def evidence_text(s):
+    """The banner's `PRIVATE KEY` as `PRIVATE_KEY`: the evidence check refuses any kept file holding that phrase."""
+    return s.replace("PRIVATE KEY", "PRIVATE_KEY")
+
+
+def ssh_strings(buf, i, n):
+    """`n` SSH strings from `buf` at `i`, and the offset after them."""
+    out = []
+    for _ in range(n):
+        size = struct.unpack(">I", buf[i:i + 4])[0]
+        out.append(buf[i + 4:i + 4 + size])
+        i += 4 + size
+    return out, i
+
+
+def private_secrets(path):
+    """What must never appear in any output for the private key file at `path`, the row's own, made for this run:
+    its base64 lines as in the file, its private section's base64 on its own, and, when it is not encrypted, its
+    seed in hex (both cases) and in base64. The row only compares; it prints none of it."""
+    b64 = [x.strip() for x in pathlib.Path(path).read_text().splitlines() if x.strip() and not x.startswith("-----")]
+    raw = base64.b64decode("".join(b64))
+    (cipher, _, _), i = ssh_strings(raw, 15, 3)
+    count = struct.unpack(">I", raw[i:i + 4])[0]
+    _, i = ssh_strings(raw, i + 4, count)
+    (sect,), _ = ssh_strings(raw, i, 1)
+    out = [x.encode() for x in b64] + [base64.b64encode(sect)]
+    if cipher == b"none":
+        (_, _, sk), _ = ssh_strings(sect, 8, 3)
+        seed = sk[:32]
+        out += [seed.hex().encode(), seed.hex().upper().encode(), base64.b64encode(seed).rstrip(b"=")]
+    return out
+
+
+class ReadableKeys:
+    """The readable-key rows' files in `d`, each made for the run: keys by the pinned ssh-keygen, files that are not
+    keys written here. `finish` shapes them once both sshd have read their authorized keys."""
+
+    MODES = {"loose": 0o644, "m640": 0o640, "m1644": 0o1644, "nopub": 0o644, "enc": 0o644, "mism": 0o644,
+             "badpub": 0o644, "gpub": 0o644, "garbage": 0o644, "dupa": 0o644, "good": 0o600}
+
+    def __init__(self, d):
+        self.d = d
+        for n in ("loose", "m640", "m1644", "nopub", "mism", "other", "badpub", "gpub", "good"):
+            keypair(self.path(n))
+        keypair(self.path("enc"), passphrase="row passphrase")
+        self.good = oraclelib.fingerprint(self.pub("good"))
+        self.takes = [str(self.pub(n)) for n in ("loose", "m640", "m1644", "nopub", "enc", "other", "badpub", "gpub",
+                                                  "good")]
+        self.refuses = [str(self.pub("good"))]
+        self.secrets = []
+
+    def path(self, n):
+        return self.d / f"id_{n}"
+
+    def pub(self, n):
+        return self.d / f"id_{n}.pub"
+
+    def finish(self):
+        os.remove(self.pub("nopub"))
+        os.remove(self.pub("enc"))
+        os.replace(self.pub("other"), self.pub("mism"))
+        (self.d / "notpub").write_text("this is not a public key\n")
+        os.replace(self.d / "notpub", self.pub("badpub"))
+        (self.d / "notkey").write_text("this is not a key\n")
+        os.replace(self.d / "notkey", self.path("gpub"))
+        self.path("garbage").write_text("this is not a key\n")
+        self.path("dupa").write_text("this is not a key\n")
+        os.link(self.pub("loose"), self.pub("dupa"))
+        for n, mode in self.MODES.items():
+            os.chmod(self.path(n), mode)
+        for n in ("loose", "m640", "m1644", "nopub", "enc", "mism", "badpub"):
+            self.secrets += private_secrets(self.path(n))
+
+    def redact(self, b):
+        for x in self.secrets:
+            b = b.replace(x, b"<private key bytes>")
+        return b
+
+
+def first_difference(rb, rs, redact=lambda b: b):
+    """Where burrow's (exit, stdout, stderr with its own lines set aside) first differs from ssh's."""
+    if rb[0] != rs[0]:
+        return f"exit burrow {rb[0]} ssh {rs[0]}"
+    if rb[1] != rs[1]:
+        return f"stdout burrow {redact(rb[1])[:60]!r} ssh {rs[1][:60]!r}"
+    b, s = raw_lines(mirrored_only(rb[2])), raw_lines(rs[2])
+    for i in range(max(len(b), len(s))):
+        bl = redact(b[i]) if i < len(b) else None
+        sl = s[i] if i < len(s) else None
+        if bl != sl:
+            return f"stderr line {i + 1}: burrow {bl!r:.70} ssh {sl!r:.70}"
+    return "stderr endings"
+
+
+def readable_rows(name, shapes, verbose=False):
+    """Runs each shape (READABLE_SHAPES) with both clients. Without `verbose`: exit status, stdout and stderr agree,
+    burrow's own `burrow: <name>:` lines set aside. With it (burrow under -vvv): the exit statuses agree. Always:
+    sshd logs no login but by `good`, and no private key byte of a too-open file is in burrow's output or either
+    sshd's log. Every failed shape is named."""
+    d = run_dir(name)
+    k = ReadableKeys(d)
+    env = envfor(d, {"SHELL": "/bin/sh"})
+    out, failed = [], []
+    with oraclelib.Sshd(d / "sshd", authorized=k.takes) as t, \
+            oraclelib.Sshd(d / "sshd-refuse", authorized=k.refuses) as r:
+        k.finish()
+        servers = {"takes": t, "refuses": r}
+        for label, s in servers.items():
+            (d / f"kh-{label}").write_text(s.known_hosts_line())
+        (d / "kh-none").write_text("")
+        for sh in shapes:
+            label, ids = READABLE_SHAPES[sh]
+            port = servers[label].port if label else oraclelib.free_port()
+            args = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+                    "-o", f"UserKnownHostsFile={d / ('kh-' + (label or 'none'))}", "-p", str(port), "-l", USER]
+            for n in ids:
+                args += ["-i", str(k.path(n))]
+            args += ["127.0.0.1", "echo", "ok"]
+            rb = proc([str(as_ssh(d))] + (["-vvv"] if verbose else []) + args, env=env, timeout=60)
+            rs = proc([SSH] + args, env=env, timeout=60)
+            shown = "" if verbose else f"\n  burrow stderr {k.redact(rb[2])!r}"
+            out.append(f"{sh} ({label or 'nothing listening'}; {' then '.join(ids)}): burrow exit {rb[0]} stdout "
+                       f"{k.redact(rb[1])!r}{shown}\n  ssh exit {rs[0]} stdout {rs[1]!r}\n  ssh stderr {rs[2]!r}")
+            compare(d, evidence_text("\n".join(out) + "\n"))
+            ignored = rs[2].count(b"This private key will be ignored.")
+            if ignored != READABLE_IGNORED[sh]:
+                failed.append(f"{sh} harness: ssh printed the lines {ignored} times, {READABLE_IGNORED[sh]} observed")
+            elif verbose and rb[0] != rs[0]:
+                failed.append(f"{sh} exit burrow {rb[0]} ssh {rs[0]}")
+            elif not verbose and (rb[0], rb[1], mirrored_only(rb[2])) != rs[:3]:
+                failed.append(f"{sh} {first_difference(rb, rs, k.redact)}")
+            if any(x in rb[1] or x in rb[2] for x in k.secrets):
+                failed.append(f"{sh} private key bytes in burrow's output")
+        logs = (t.log_text() + r.log_text()).encode()
+    logins = [x for x in logs.splitlines() if re.search(rb"Accepted \S+ for ", x) and k.good.encode() not in x]
+    if logins:
+        failed.append(f"sshd logged {len(logins)} logins by a key other than `good`")
+    if any(x in logs for x in k.secrets):
+        failed.append("private key bytes in an sshd log")
+    check(not failed, f"{len(failed)} of {len(shapes)} shapes: " + "; ".join(failed))
+    return f"{len(shapes)} shapes alike, no login by a readable key, no private key byte in any output"
+
+
+@row
+def key_readable_answers():
+    """Both answers to a readable key's query, and how its mode is printed."""
+    return readable_rows("key-readable-answers", ["a1", "a2", "a3", "a4"])
+
+
+@row
+def key_readable_then_usable():
+    """A usable key after the readable one logs in; one before it never reaches it."""
+    return readable_rows("key-readable-then-usable", ["b1", "b2", "b3"])
+
+
+@row
+def key_readable_public_half():
+    """Where the offered public half comes from: the `.pub` line, else the file's header, else none."""
+    return readable_rows("key-readable-public-half", ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10",
+                                                      "c11"])
+
+
+@row
+def key_readable_named_twice():
+    """One path named twice is tried once; two paths naming one key are tried each."""
+    return readable_rows("key-readable-named-twice", ["d1", "d2"])
+
+
+@row
+def key_readable_nothing_listening():
+    """Nothing is printed about the key when no connection is made."""
+    return readable_rows("key-readable-nothing-listening", ["e1"])
+
+
+@row
+def key_readable_no_key_bytes():
+    """burrow under -vvv: no private key byte of a readable file anywhere, no login by it."""
+    return readable_rows("key-readable-no-key-bytes", ["f1", "f2", "f3"], verbose=True)
 
 
 # ---- known_hosts -------------------------------------------------------------------
