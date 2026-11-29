@@ -105,4 +105,19 @@ fn main() {
     assert(st.start && !ch.pty)
     let _ = schannel.start_msg(mut ch)
     assert(eow_then_data(mut ch))
+    // burrowd's own request when the program closed its input: want reply
+    // FALSE, marked sent; told only to OpenSSH's and burrow's clients, by
+    // exact prefix of the softwareversion.
+    var told = schannel.new()
+    let _ = step(mut told, open())
+    let m = schannel.eow_msg(mut told)
+    assert(told.sent_eow && wire.hex(m) == wire.hex(request("eow@openssh.com", false)))
+    assert(schannel.tells_eow("OpenSSH_10.0p2") && schannel.tells_eow("burrow_0.1.0"))
+    assert(
+        !schannel.tells_eow("burrowd_0.1.0") &&
+            !schannel.tells_eow("fakeclient_0") &&
+            !schannel.tells_eow("openssh_10.0") &&
+            !schannel.tells_eow("OpenSSH") &&
+            !schannel.tells_eow(""),
+    )
 }
