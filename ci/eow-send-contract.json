@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "baseline": "5ac63aae869c648a75074993bf460223dce5da2f",
+  "scope": "burrowd sends eow@openssh.com, once, when the command it runs has closed its input, to clients whose identification says they understand it",
+  "sources": {
+    "protocol": "OpenSSH PROTOCOL at V_10_0_P2, section 2.1; sha256 62ef4f89e323fc357321cdbd39200c53f5dc95af22080900b603c240a1c41ed2",
+    "rfc4253": "https://www.rfc-editor.org/rfc/rfc4253.txt section 4.2; sha256 b471173305154f6c66facffcf7a4a25fc5c32765cb30542120be6c20a88f1ed3",
+    "rfc4254": "https://www.rfc-editor.org/rfc/rfc4254.txt sections 5.2 to 5.4; sha256 bfc727e9350067eaa49edeecc3d32f1e3518dd57cf3c36ceed02177156c5703f"
+  },
+  "basis": [
+    "PROTOCOL 2.1: an endpoint sends eow@openssh.com (CHANNEL_REQUEST, want reply FALSE) when the local output of a session channel is closed or experiences a write error. For burrowd that is the command's input: what burrowd writes there is the channel's local output. The receiver SHOULD cease sending data of the channel. The request does not consume window space and may be sent even with none left.",
+    "PROTOCOL 2.1's note: because some implementations abort on receiving it, in breach of RFC 4254 5.4, OpenSSH sends it only to peers it identifies as OpenSSH by banner, and other implementations may be listed on request.",
+    "RFC 4254 5.4: a request with want reply FALSE gets no response; one that is not recognized gets CHANNEL_FAILURE only when a reply is wanted. A conforming client ignores a request it does not know.",
+    "RFC 4253 4.2: the softwareversion string 'is primarily used to trigger compatibility extensions and to indicate the capabilities of an implementation'. burrowd already parses the client's (transport.peer_software).",
+    "It saves bandwidth only: burrowd drops what comes after the command closed its input, and gives the window back for it, whatever the client does (ci/input-closed-window-contract.json). So a client that ignores the request loses nothing, and the choice of peers is about not breaking a client that cannot take it."
+  ],
+  "observation": {
+    "what": "The pinned ssh client (10.0p2, the oracle image) against tools/fakeserver.py, loaded with only its identification line changed (in memory, no repository change), run twice: the server identifying as SSH-2.0-burrowd_0.1.0, then as SSH-2.0-OpenSSH_10.0. ssh ran `cat` with no pty, its input endless (4 KiB every 20 ms), the server's window 2^31 - 1. After ssh's first data the server sent eow@openssh.com (want reply FALSE), then an unrecognized request wanting a reply, counted ssh's data until its answer and for 2 s after, then sent 'after eow' as data, exit-status 0, EOF and CLOSE.",
+    "seen": "The same under both identifications. ssh answered the probe with CHANNEL_FAILURE and sent no data in the 2 s after it (28672 bytes before), and no EOF. Its -vv log says 'client_input_channel_req: channel 0 rtype eow@openssh.com reply 0', 'rcvd eow', 'chan_shutdown_read', 'input open -> closed'. Its input was not closed within those 2 s (the feeder saw no closed pipe). It wrote 'after eow' and exited 0. So the pinned client acts on the request whatever the server says it is.",
+    "not_measured": "Any implementation other than OpenSSH and burrow; none is in the image. Nothing is claimed about ssh's source.",
+    "records": "script sha256 0722a3f2824c3e0fd1c99038c8e1efb61b240a7a36a8d957134b497edd188b46; log sha256 c0b693edda226da11c4fac08467de3003ea47c8543692de2ffadfdb43fbeb37e"
+  },
+  "peers": {
+    "proposed": "Clients whose softwareversion begins `OpenSSH_` or `burrow_`, compared exactly, case and all. `burrow_` is burrow's own (SSH-2.0-burrow_<version>), which has taken the request since its first channel code and whose reading is held by the hostile-eow-stops-input row (burrow#63); `OpenSSH_` is the implementation that defines the request, and the pinned client is observed to take it.",
+    "alternatives": [
+      "OpenSSH_ only: as OpenSSH does by its own note; burrow's client would never be told.",
+      "Every client: RFC 4254 5.4 makes a conforming client ignore it, but PROTOCOL 2.1's note says some abort, and none can be tested here.",
+      "None: leaves the window give-back alone to deal with it, as today."
+    ],
+    "not_proposed": "A configuration option for the list. burrowd's own identification (burrowd_) is a server's and never a client's, so it is not on the list."
+  },
+  "rule": {
+    "when": "Once per channel, on the write to the command's input that first fails because the command closed it (src/ssession turn_once's failure arm, where it sets in_open false). Not when burrowd closes the input itself after the client's EOF or CLOSE, not after the client's EOF or CLOSE, not after burrowd's own CLOSE, and never twice. A command that closes its input while the client sends nothing is never noticed, so nothing is sent; that is unchanged.",
+    "message": "CHANNEL_REQUEST, the client's channel number, \"eow@openssh.com\", want reply FALSE, nothing after it. It is sent whatever the client's window.",
+    "pty": "Never on a session with a pty. A pty cannot be half-closed (bw06): a program that closes its own input leaves the terminal open through its other descriptors, so the write to the master does not fail, and when it does fail the terminal is gone, which is the session's end; burrowd already treats the master's end as the end of input. There is no row for it: no honest witness can make the master fail while the session lives, so the rule is a guard in the code, named in the PR.",
+    "unchanged": "The window give-back for input dropped after the command closed its input stays, for every client. What burrowd does on a client's eow@openssh.com is burrow#63's (its own PR). burrow's client does not send the request when its own output fails; that is not proposed here."
+  },
+  "row": {
+    "name": "hostile-eow-sent-by-identification",
+    "file": "tools/check-server-hostile",
+    "harness": "tools/fakeclient.py gains an identification argument (default SSH-2.0-fakeclient_0), used for the line it sends and for the exchange hash.",
+    "what": "Three connections, identifying as SSH-2.0-OpenSSH_10.0, SSH-2.0-burrow_0.1.0 and SSH-2.0-fakeclient_0. Each runs `exec 0<&-; echo closed; sleep 2; echo alive`. After the command's 'closed' arrives (so its input is closed), the client sends 32 KiB, then 32 KiB more, then EOF, and reads to CLOSE. burrowd takes a channel's messages in order, so by its CLOSE it has taken both packets.",
+    "passes_only_if": "Exactly one eow@openssh.com, want reply FALSE, for the OpenSSH_ and burrow_ clients, and none for fakeclient_0; every connection gets 'closed', 'alive', exit status 0 and CLOSE, no DISCONNECT, no window_exceeded in burrowd's log. Every failed check is named in one line, with the identification it failed for."
+  },
+  "red_first": "The row is committed before the repair and seen red on both tiers: today burrowd sends no eow@openssh.com, so the OpenSSH_ and burrow_ connections fail.",
+  "repair": "src/schannel: an eow_msg builder and a sent-once mark on the channel. src/ssession: in turn_once's failure arm, when the session has no pty, the client has sent neither EOF nor CLOSE, burrowd has not sent CLOSE, and transport.peer_software begins `OpenSSH_` or `burrow_`, write that message once. src/schannel's module note says when burrowd sends it.",
+  "plants": [
+    "Sending to every client (the identification test removed) turns the row red for fakeclient_0.",
+    "Never sending turns the row red for OpenSSH_ and burrow_.",
+    "Sending from the closed-input branch for each packet dropped as well turns the row red for OpenSSH_ and burrow_ (more than one)."
+  ],
+  "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. The row red first on both tiers; then 5 times per tier green at the exact head; each plant once per tier; then the whole check-server-hostile, check-hostile and check-server suites on both tiers and check-test at the exact head. No retries. The code is written on trunk once burrow#64 has merged; this contract is based on trunk before it.",
+  "unchanged_infra": "No pin, oracle, image or workflow change."
+}
