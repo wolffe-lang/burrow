@@ -33,7 +33,12 @@
 //! (one hour) have passed, and answers the server's KEXINIT at any
 //! time. The session identifier stays the first H; the host key must not
 //! change (`host_key_changed`). Messages for the layer above that arrive
-//! while burrow waits for the server's KEXINIT are kept, in order.
+//! while burrow waits for the server's KEXINIT are kept, in order. A PING
+//! that arrives after burrow's own KEXINIT is answered only once the
+//! exchange completes, in order: nothing but key exchange messages may go
+//! out between a side's KEXINIT and its NEWKEYS (RFC 4253 §7.1), and a
+//! reply owed meanwhile is queued (`PROTOCOL` §1.9). The server's side does
+//! the same.
 //!
 //! **Host keys** (`src/hostkey`): strict by default, judged on the lines
 //! of the user's known_hosts files and then the system's, together (as
@@ -599,6 +604,7 @@ fn exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
     say(c, 1, "SSH2_MSG_KEXINIT sent")
     var i_s = copy theirs
     var before = 0
+    var owed = List[List[byte]]()
     while i_s.len == 0 {
         let p = read_packet(mut c)?
         let t = kind(p)
@@ -620,7 +626,8 @@ fn exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
         } else if t == refuse.msg_ext_info() {
             on_ext_info(mut c, p)?
         } else if t == refuse.msg_ping() {
-            pong(mut c, p)?
+            // Answered once this exchange completes (RFC 4253 §7.1).
+            (mut owed).push(copy p)
         } else {
             // In flight before the server saw our KEXINIT (§7.1): kept.
             (mut c.pending).push(copy p)
@@ -720,6 +727,9 @@ fn exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
     c.exchanges += 1
     c.keyed_at_ns = time.monotonic_ns()
     rekey_trace(c, "rekey-complete", refuse.msg_newkeys(), got.len)
+    for q in owed {
+        pong(mut c, q)?
+    }
 }
 
 fn on_ext_info(mut c: Conn, p: List[byte]) -> () ! refuse.Refusal {
@@ -1070,6 +1080,7 @@ fn server_exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
     say(c, 1, "SSH2_MSG_KEXINIT sent")
     var i_c = copy theirs
     var before = 0
+    var owed = List[List[byte]]()
     while i_c.len == 0 {
         let p = read_packet(mut c)?
         let t = kind(p)
@@ -1089,7 +1100,8 @@ fn server_exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
         } else if t == refuse.msg_ext_info() {
             // The client's EXT_INFO: read and ignored.
         } else if t == refuse.msg_ping() {
-            pong(mut c, p)?
+            // Answered once this exchange completes (RFC 4253 §7.1).
+            (mut owed).push(copy p)
         } else {
             (mut c.pending).push(copy p)
         }
@@ -1158,6 +1170,9 @@ fn server_exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
     say(c, 1, "SSH2_MSG_NEWKEYS received")
     c.exchanges += 1
     c.keyed_at_ns = time.monotonic_ns()
+    for q in owed {
+        pong(mut c, q)?
+    }
 }
 
 fn put_direction(mut out: List[byte], d: packet.Direction) {
