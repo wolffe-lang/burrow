@@ -423,6 +423,46 @@ def output_while(c, seconds, every=None, send=None):
 
 
 @row
+def hostile_ping_during_own_rekey():
+    """burrowd starts a re-exchange (RekeyLimit 16K) while a command runs, and
+    a PING is in flight when its KEXINIT reaches the client. From its KEXINIT
+    to its NEWKEYS burrowd may send only key exchange messages (RFC 4253
+    §7.1); the PONG it owes comes after, once, with the PING's data (PROTOCOL
+    §1.9)."""
+    data = string(b"in flight")
+    with Server("hostile-ping-during-own-rekey", config=["RekeyLimit 16K"]) as s:
+        c = logged_in(s)
+        c.open_session()
+        conf = c.recv()
+        check(conf[0] == 91, f"message {conf[0]} instead of the confirmation")
+        c.request(0, b"exec", True, string(b"sleep 8"))
+        ok = c.recv()
+        check(ok[0] == 99, f"message {ok[0]} instead of CHANNEL_SUCCESS")
+        ignore = bytes([2]) + string(bytes(1000))
+        between, before, t0 = None, [], time.monotonic()
+        while between is None and time.monotonic() - t0 < 6:
+            c.w.send(ignore)
+            c.s.settimeout(0.02)
+            try:
+                p = c._recv()
+            except (socket.timeout, TimeoutError):
+                continue
+            if p[0] == 20:
+                c.s.settimeout(10)
+                between = c.rekex(p, before=[bytes([192]) + data])
+            else:
+                before.append(p[0])
+        check(between is not None, f"burrowd started no re-exchange within 6 s (it sent {before})")
+        after = [t for _, t, _ in output_while(c, 2)]
+        pongs = [p[1:] for t, p in c.received if t == 193]
+        c.close()
+    types = [q[0] for q in between]
+    check(types == [], f"burrowd sent {types} between its KEXINIT and its NEWKEYS")
+    check(pongs == [data], f"PONGs: {pongs}, wanted one carrying the PING's data after NEWKEYS (then {after})")
+    return "PONG after NEWKEYS, once"
+
+
+@row
 def hostile_transport_mid_session():
     """Transport messages while a command's output waits (px112): one IGNORE
     and then nothing, on one connection; a PING every 20 ms for three
