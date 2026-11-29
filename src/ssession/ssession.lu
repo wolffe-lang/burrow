@@ -567,7 +567,7 @@ fn turn_once(
             !ch.got_close &&
             !ch.sent_close &&
             schannel.tells_eow(transport.peer_software(c)) {
-            transport.write(mut c, schannel.eow_msg(mut ch))?
+            let _ = schannel.eow_msg(mut ch)
         }
         if n > 0 {
             pipe.drop_front(mut pending, n)
