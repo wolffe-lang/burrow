@@ -466,7 +466,10 @@ a fresh private work directory for each invocation and removed afterward.
 Unlabelled pull requests run one cheap job that points at the local
 gauntlet. The `ci` or `full-matrix` label runs the full set: the Linux
 gauntlet in the pinned container (the server's rows and its hostile-client
-rows among them) and the macOS unit rows. den over burrow, git through
+rows among them) and the macOS job. `tools/check-session`, its line-ending
+rows included, compares burrow with the pinned `ssh` and `sshd`, which live
+only in that container, so it runs only on Linux; the macOS job runs the
+unit rows, `tools/check-server-local` and the release path's dry run. den over burrow, git through
 burrowd, GitHub, the live push and the measurements are the local
 gauntlet's (den's
 git oracle is built in den's own image, whose digest a runner is not held
