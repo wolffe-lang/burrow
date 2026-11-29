@@ -42,6 +42,13 @@
 - burrowd checks every later line of a keyword in its config as it checks
   the first, and refuses a malformed one at start by file and line, as the
   pinned `sshd` does; the first value still wins (burrow#22).
+- burrow reads its options after the destination too, as the pinned `ssh`
+  does (burrow#38): `burrow host -p 2222 cmd` connects to port 2222 and runs
+  `cmd`. Reading stops at the first word that is not an option, which starts
+  the command, or at a `--`, which is dropped; a `--` before the destination
+  ends option reading for good. A missing argument or an unknown option after
+  the destination is refused as one before it. Until now every word after the
+  destination was the command, so `burrow host -e` connected and ran `-e`.
 
 ## 0.1.0
 
