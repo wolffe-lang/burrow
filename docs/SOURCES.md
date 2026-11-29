@@ -155,6 +155,11 @@ which prints the configuration it would use and connects nowhere), not read
 in any manual or source. The shapes, the results and the digests of the
 scripts and logs are in `ci/cli-options-contract.json`.
 
+Which of the lines burrow mirrors end in CR LF and which in LF, with stderr
+a pipe, a file and a terminal, was observed on the pinned `ssh` as a black
+box too, beside burrow, not read in any manual or source; the shapes, the
+results and the digests are in `ci/line-endings-contract.json`.
+
 den moved to `ac2332b` (den#65, which sends a plain ssh program word bare).
 Read there, as the consumer's: `src/transport/ssh.lu` (`ssh_program`,
 `ssh_argv`), `src/transport/channel.lu`, `CHANGELOG.md`,
