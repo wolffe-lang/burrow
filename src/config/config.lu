@@ -706,7 +706,7 @@ pub fn parse_args(args: List[str]) -> Settings {
     while i < args.len && s.refusal == "" {
         let a = args[i]
         if s.host != "" {
-            if !reading {
+            if !reading || i >= 0 {
                 break
             }
             if a == "--" {
