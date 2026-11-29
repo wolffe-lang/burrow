@@ -286,7 +286,8 @@ def hostile_input_dropped_given_back():
         while len(adjusts) < 2:
             p = c._recv()
             seen.append(p[0])
-            check(p[0] != 1, f"burrowd disconnected before giving the window back: {disconnect_of([(1, p)])}")
+            if p[0] == 1:
+                raise Fail(f"burrowd disconnected before giving the window back: {disconnect_of([(1, p)])}")
             if p[0] == 93:
                 r = Reader(p[1:])
                 r.u32()
@@ -297,7 +298,8 @@ def hostile_input_dropped_given_back():
         while True:
             p = c._recv()
             got.append(p[0])
-            check(p[0] != 1, f"burrowd disconnected: {disconnect_of([(1, p)])}")
+            if p[0] == 1:
+                raise Fail(f"burrowd disconnected: {disconnect_of([(1, p)])}")
             if p[0] == 98:
                 r = Reader(p[1:])
                 r.u32()
