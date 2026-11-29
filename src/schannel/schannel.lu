@@ -542,7 +542,9 @@ pub fn on(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
             return window_exceeded
         }
         ch.lwin -= data.len
-        if t == refuse.msg_channel_data() && !ch.eow {
+        // The client's eow@openssh.com is about its own output, not its data:
+        // what it sends after the request is still the program's input.
+        if t == refuse.msg_channel_data() {
             s.input = data
         } else {
             ch.consumed += data.len
@@ -609,9 +611,10 @@ pub fn on(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
             return s
         }
         if kind == "eow@openssh.com" {
+            // PROTOCOL §2.1: the client's own output is closed, so burrowd
+            // stops sending (`src/ssession`); the program's input stays open.
             ch.eow = true
-            s.close_input = true
-            s.info = "eow@openssh.com: no more input to the command"
+            s.info = "eow@openssh.com: the client takes no more output"
             return s
         }
         if kind == "pty-req" {
