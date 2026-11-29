@@ -116,6 +116,7 @@ pub struct Chan {
     sent_eof: bool,
     sent_close: bool,
     eow: bool,
+    sent_eow: bool,
     no_more: bool,
     refused: List[byte],
     detail: List[byte],
@@ -156,6 +157,7 @@ pub fn sized(window: int) -> Chan {
         sent_eof: false,
         sent_close: false,
         eow: false,
+        sent_eow: false,
         no_more: false,
         refused: List[byte](),
         detail: List[byte](),
@@ -367,6 +369,24 @@ pub fn data_msg(mut ch: Chan, stream: int, data: List[byte]) -> List[byte] {
 pub fn eof_msg(mut ch: Chan) -> List[byte] {
     ch.sent_eof = true
     plain(ch, refuse.msg_channel_eof())
+}
+
+/// `eow@openssh.com` (`PROTOCOL` §2.1), want reply FALSE: the program
+/// closed its input, so the client may stop sending. Once.
+pub fn eow_msg(mut ch: Chan) -> List[byte] {
+    ch.sent_eow = true
+    var p = plain(ch, refuse.msg_channel_request())
+    wire.put_text(mut p, "eow@openssh.com")
+    wire.put_bool(mut p, false)
+    p
+}
+
+/// Whether a client whose softwareversion (RFC 4253 §4.2) is `software`
+/// is told `eow@openssh.com`: OpenSSH's and burrow's own, by exact prefix.
+/// `PROTOCOL` §2.1 says some implementations abort on it, so OpenSSH sends
+/// it to OpenSSH peers only; every other client goes on by the window.
+pub fn tells_eow(software: str) -> bool {
+    software.starts_with("OpenSSH_") || software.starts_with("burrow_")
 }
 
 /// CHANNEL_CLOSE, once.
