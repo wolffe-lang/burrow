@@ -714,7 +714,9 @@ pub fn parse_args(args: List[str]) -> Settings {
                 break
             }
             if !(a.starts_with("-") && a.len > 1) {
-                break
+                (mut s.command).push(a)
+                i += 1
+                continue
             }
         }
         if a == "--" {
