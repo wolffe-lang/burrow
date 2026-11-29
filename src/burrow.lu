@@ -180,18 +180,8 @@ fn identities(s: config.Settings, explicit: bool) -> Ids {
             continue
         }
         (mut seen).push(path)
-        let open = keyfile.open_mode(path)
-        if open >= 0 {
-            let half = keyfile.Key {
-                seed: List[byte](),
-                public: keyfile.public_half(path),
-                comment: "",
-            }
-            (mut ids.list).push(auth.Identity { key: half, path: path, open: open })
-            continue
-        }
         var name = ""
-        let k = keyfile.load(path) else |e| {
+        let k = load_any(path) else |e| {
             name = "{e}"
             keyfile.Key { seed: List[byte](), public: List[byte](), comment: "" }
         }
@@ -203,6 +193,12 @@ fn identities(s: config.Settings, explicit: bool) -> Ids {
         (mut ids.list).push(auth.Identity { key: k, path: path, open: -1 })
     }
     ids
+}
+
+// Plant: a key file loaded whatever its mode.
+fn load_any(path: str) -> keyfile.Key ! refuse.Refusal {
+    let text = fs.read_text(path) else { return key_unreadable }
+    keyfile.decode(text)?
 }
 
 fn local_user() -> str {
