@@ -40,7 +40,12 @@
 //!
 //! **First value wins** (`ssh_config(5)`): the command line, then the file;
 //! `IdentityFile` and `SendEnv` accumulate, and a `SendEnv` pattern written
-//! `-pattern` drops the patterns before it that it names.
+//! `-pattern` drops the patterns before it that it names. On the command line
+//! the port and the user are the first given in command-line order, as the
+//! pinned ssh reads them: the port by `-p`, `-o Port=` or an `ssh://`
+//! destination's port, the user by `-l`, `-o User=` or the destination's
+//! `user@`. The escape character (`-e`) and the config file (`-F`) are the
+//! last given; `-i` adds up in order.
 //!
 //! **The file:** `Host` blocks (patterns with `*`, `?`, `!`) and `Match
 //! host` / `Match all`; `=` or whitespace between keyword and value; double
@@ -675,8 +680,9 @@ fn destination(mut s: Settings, a: str) {
     }
     let at = d.rfind("@") else -1
     if at >= 0 {
-        s.user = d[0..at]
+        // The first user given wins, here as by -l or -o User= (observed).
         if !was_set(s, "user") {
+            s.user = d[0..at]
             (mut s.set).push("user")
         }
         d = d[at + 1..d.len]
@@ -692,8 +698,6 @@ fn destination(mut s: Settings, a: str) {
 pub fn parse_args(args: List[str]) -> Settings {
     var s = empty()
     var i = 0
-    var cli_user = ""
-    var cli_port = 0
     // Options are read before the destination and after it, as the pinned
     // ssh reads them: after it up to the first word that is not an option,
     // or a `--`, which is dropped. A `--` before the destination ends them
@@ -780,12 +784,20 @@ pub fn parse_args(args: List[str]) -> Settings {
                     }
                     if f == "p" {
                         let n = v.to_int() else -1
+                        // The first port given wins, by -p, -o Port= or an
+                        // ssh:// destination, where each stands (observed).
                         if n < 1 || n > 65535 {
                             refuse_as(mut s, "usage", "Bad port '{v}'", "-p {v}")
+                        } else if !was_set(s, "port") {
+                            s.port = n
+                            (mut s.set).push("port")
                         }
-                        cli_port = n
                     } else if f == "l" {
-                        cli_user = v
+                        // The first user given wins, by -l, -o User= or user@.
+                        if !was_set(s, "user") {
+                            s.user = v
+                            (mut s.set).push("user")
+                        }
                     } else if f == "e" {
                         let e = escape_of(v)
                         if e < -1 {
@@ -841,18 +853,6 @@ pub fn parse_args(args: List[str]) -> Settings {
     if s.refusal == "" && s.host == "" {
         refuse_as(mut s, "usage", usage(), "no destination")
         return s
-    }
-    // -p applies where the destination named no port (ssh://host:port);
-    // -l wins over user@host, as the pinned ssh measured (cli-user-precedence).
-    if cli_port > 0 && !was_set(s, "port") {
-        s.port = cli_port
-        (mut s.set).push("port")
-    }
-    if cli_user != "" {
-        s.user = cli_user
-        if !was_set(s, "user") {
-            (mut s.set).push("user")
-        }
     }
     while i < args.len {
         (mut s.command).push(args[i])
