@@ -184,6 +184,42 @@ class FakeServer:
         # Strict kex: both sequence numbers restart at NEWKEYS.
         w.tx_key, w.rx_key = v.derive(k_mp, h, b"D", h, 64), v.derive(k_mp, h, b"C", h, 64)
         w.tx_seq = w.rx_seq = 0
+        self.v_c, self.v_s, self.session_id = v_c, v_s, h
+
+    def rekex(self, w, i_c, before=()):
+        """The server's half of a re-exchange the client started with KEXINIT
+        `i_c` (RFC 4253 §9): `before` (payloads) go out first, as messages
+        already in flight when that KEXINIT arrived; then this side's KEXINIT
+        (no strict-kex name: PROTOCOL §1.10 has it in the first one only), the
+        reply and NEWKEYS, the first exchange hash kept as the session
+        identifier (RFC 4253 §7.2). Returns every message the client sent
+        between its KEXINIT and its NEWKEYS, as payloads."""
+        for p in before:
+            w.send(p)
+        i_s = v.kexinit(os.urandom(16), ["curve25519-sha256"], ["ssh-ed25519"], ["chacha20-poly1305@openssh.com"],
+                        ["hmac-sha2-256"], ["none"])
+        w.send(i_s)
+        between = []
+        init = w.recv()
+        while init[0] != 30:
+            between.append(init)
+            init = w.recv()
+        q_c = Reader(init[1:]).string()
+        secret = os.urandom(32)
+        q_s = v.x25519_base(secret)
+        k_mp = v.mpint_unsigned(v.x25519(secret, q_c))
+        h = hashlib.sha256(string(self.v_c) + string(self.v_s) + string(i_c) + string(i_s) + string(self.k_s)
+                           + string(q_c) + string(q_s) + k_mp).digest()
+        sig = string(b"ssh-ed25519") + string(v.ed25519_sign(self.seed, h))
+        w.send(bytes([31]) + string(self.k_s) + string(q_s) + string(sig))
+        w.send(bytes([21]))
+        w.tx_key, w.tx_seq = v.derive(k_mp, h, b"D", self.session_id, 64), 0
+        p = w.recv()
+        while p != bytes([21]):
+            between.append(p)
+            p = w.recv()
+        w.rx_key, w.rx_seq = v.derive(k_mp, h, b"C", self.session_id, 64), 0
+        return between
 
     def run(self, w):
         self.kex(w)
