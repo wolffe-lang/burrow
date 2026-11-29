@@ -316,6 +316,9 @@ pub fn login(
                 l.sent = 3
             }
         } else if verdict == 3 {
+            if l.index < ids.len && ids[l.index].open >= 0 {
+                unprotected(ids[l.index])
+            }
             l.index += 1
             go_on(mut c, mut l, user, host, ids, has)?
         } else if verdict == 4 {
