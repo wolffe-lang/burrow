@@ -240,14 +240,13 @@ def hostile_window_overrun():
         c.open_session()
         conf = c.recv()
         check(conf[0] == 91, f"message {conf[0]} instead of the confirmation")
-        exec_req = c.w.encode(bytes([98]) + u32(0) + string(b"exec") + b"\x01" + string(b"sleep 60"))
+        c.request(0, b"exec", True, string(b"sleep 5"))
         chunk = b"z" * 32768
-        sealed = b"".join(c.w.encode(bytes([94]) + u32(0) + string(chunk)) for _ in range(65))
-        c.s.sendall(exec_req)
         ok = c.recv()
         check(ok[0] == 99, f"message {ok[0]} instead of CHANNEL_SUCCESS")
         t0 = time.monotonic()
-        c.s.sendall(sealed)
+        for _ in range(65):
+            c.data(0, chunk)
         took = time.monotonic() - t0
         got = c.until_end()
         c.close()
