@@ -78,6 +78,33 @@
   port 2, `-o Port=1 -p 2 host` still port 1. The escape character (`-e`) and
   the config file (`-F`) are still the last given, and `-i` still adds up in
   order. A config file's values still come after the command line's.
+- An identity file that group or others may read is now refused as a key,
+  not as a session, as the pinned `ssh` does (burrow#68). burrow used to
+  refuse before connecting, with four of `ssh`'s lines and its own
+  `burrow: key_permissions:` line. Now it connects and offers the key's
+  public half, and goes on without the key. It prints `ssh`'s seven lines
+  for it only if the server would take that key: the `@` banner,
+  `Permissions 0644 for 'F' are too open.`,
+  `It is required that your private key files are NOT accessible by others.`,
+  `This private key will be ignored.` and `Load key "F": bad permissions`.
+  burrow never loads such a file and never signs with it. It reads the
+  `.pub` beside it, or else the file's own header, one byte at a time and
+  only to the end of the public key (512 bytes at most), so the private
+  section is never decoded. A file with no public half to offer gets the
+  lines at its turn, whatever the server would take. The same path named
+  twice is now tried once.
+
+  | `-i F`, with F at 0644 | Before | Now |
+  |---|---|---|
+  | the server would take F | refused before connecting, exit 255 | the seven lines, then `Permission denied (publickey).`, exit 255 |
+  | the server would not take F | refused before connecting, exit 255 | `Permission denied (publickey).` alone, exit 255 |
+  | a usable key named after F | refused before connecting, exit 255 | logs in with the usable key, the seven lines first if the server would have taken F |
+  | a usable key named before F | refused before connecting, exit 255 | logs in, nothing printed about F |
+  | nothing listening | refused before connecting, exit 255 | the connect line alone, exit 255 |
+
+  Unchanged: a usable file that cannot be loaded (malformed, encrypted, of
+  another type) is still refused before connecting, and what counts as
+  readable (any permission bit for group or others) is the same.
 
 ## 0.1.0
 
