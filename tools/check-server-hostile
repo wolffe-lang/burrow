@@ -492,6 +492,82 @@ def hostile_eow_input_delivered():
 
 
 @row
+def hostile_eow_sent_by_identification():
+    """When the command closes its input, burrowd tells a client that
+    understands it with eow@openssh.com (OpenSSH PROTOCOL §2.1), want reply
+    FALSE, once. It is told only to clients whose softwareversion (RFC 4253
+    §4.2) begins `OpenSSH_` or `burrow_`, because §2.1's note says some
+    implementations abort on it; every other client is told nothing, and the
+    window give-back keeps it going. The command closes its input, says
+    'closed', and lives on; the client then sends 32 KiB twice and EOF.
+    burrowd takes a channel's messages in order, so by its CLOSE it has taken
+    both packets."""
+    cmd = b"exec 0<&-; echo closed; sleep 2; echo alive"
+    want = {b"SSH-2.0-OpenSSH_10.0": 1, b"SSH-2.0-burrow_0.1.0": 1, b"SSH-2.0-fakeclient_0": 0}
+    wrong, notes = [], []
+    with Server("hostile-eow-sent-by-identification") as s:
+        for ident, n_want in want.items():
+            who = ident.decode()
+            c = FakeClient(s.port, ident=ident)
+            c.kex()
+            c.service()
+            p = c.signed(USER, s.seed)
+            check(p[0] == 52, f"{who}: message {p[0]} instead of USERAUTH_SUCCESS")
+            c.open_session()
+            conf = c.recv()
+            check(conf[0] == 91, f"{who}: message {conf[0]} instead of the confirmation")
+            c.request(0, b"exec", True, string(cmd))
+            out, eows, status, seen, sent, ended = b"", [], None, [], False, False
+            c.s.settimeout(15)
+            try:
+                while True:
+                    p = c._recv()
+                    if p[0] in (2, 4, 80):
+                        continue
+                    seen.append(p[0])
+                    if p[0] == 1:
+                        wrong.append(f"{who}: burrowd disconnected: {disconnect_of([(1, p)])}")
+                        break
+                    if p[0] == 94:
+                        out += Reader(p[5:]).string()
+                    if p[0] == 98:
+                        r = Reader(p[5:])
+                        kind = r.string()
+                        reply = r.boolean()
+                        if kind == b"eow@openssh.com":
+                            eows.append(reply)
+                        elif kind == b"exit-status":
+                            status = r.u32()
+                    if not sent and b"closed" in out:
+                        # The command's input is closed now: the first write fails.
+                        for _ in range(2):
+                            c.w.send(bytes([94]) + u32(0) + string(b"y" * 32768))
+                        c.w.send(bytes([96]) + u32(0))
+                        sent = True
+                    if p[0] == 97:
+                        c.w.send(bytes([97]) + u32(0))
+                        ended = True
+                        break
+            except (socket.timeout, TimeoutError, EOFError, OSError) as e:
+                wrong.append(f"{who}: no CLOSE in 15 s ({type(e).__name__}); burrowd sent {seen}")
+            c.close()
+            if len(eows) != n_want:
+                wrong.append(f"{who}: {len(eows)} eow@openssh.com, wanted {n_want}")
+            if any(eows):
+                wrong.append(f"{who}: eow@openssh.com wanted a reply")
+            if not sent:
+                wrong.append(f"{who}: the command never said it closed its input; output {out!r}")
+            if out != b"closed\nalive\n" or status != 0 or not ended:
+                wrong.append(f"{who}: output {out!r}, exit status {status}, CLOSE {ended}; burrowd sent {seen}")
+            notes.append(f"{who.split('-', 2)[2]} {len(eows)}")
+        lines = s.b.conn_lines(settle=5)
+    if any(" outcome window_exceeded " in x + " " for x in lines):
+        wrong.append(f"burrowd logged an overrun: {lines[-2:]}")
+    check(not wrong, "; ".join(wrong))
+    return "eow@openssh.com sent: " + ", ".join(notes) + "; want reply FALSE; closed, alive, exit 0 each"
+
+
+@row
 def hostile_requests_refused():
     """Every request burrowd refuses, each wanting a reply: CHANNEL_FAILURE
     for each, the session still serves, and the log names them all."""
