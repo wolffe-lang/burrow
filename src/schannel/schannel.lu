@@ -20,6 +20,10 @@
 //! runs with no pty); `eow@openssh.com` (`PROTOCOL` §2.1: the client takes
 //! no more output, so the session sends none; its data is still the
 //! program's input; on a pty taken and ignored); `break` taken and ignored.
+//! burrowd sends `eow@openssh.com` itself, want reply FALSE, once, when a
+//! write to the program's input first fails because the program closed it,
+//! before the client's EOF or CLOSE and never on a pty, and only to a client
+//! whose softwareversion begins `OpenSSH_` or `burrow_` (`tells_eow`).
 //!
 //! **A pty** (bw06; §6.2, §6.7, §8): `pty-req` is parsed (TERM, the size in
 //! characters and pixels, the encoded modes, `src/ttymodes`) and, where the
