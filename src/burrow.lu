@@ -147,17 +147,21 @@ fn refusal(name: str, detail: str) -> int {
     255
 }
 
-// The identities to offer: each file that exists, loaded and checked. A
-// file named on the command line or in the config that cannot be used is
-// refused before any connection (its refusal's name in `refused`); the
-// default ~/.ssh/id_ed25519 is skipped when absent.
+// The identities to offer, in order, each path once. A file that exists
+// is loaded and checked, and one that cannot be used is refused before any
+// connection (its refusal's name in `refused`), except a file group or
+// others may read: that one is never loaded. Only its public half is read
+// (`keyfile.public_half`), and the login refuses it as the pinned ssh does
+// (ci/readable-key-contract.json). The default ~/.ssh/id_ed25519 is
+// skipped when absent.
 struct Ids {
-    keys: List[keyfile.Key],
+    list: List[auth.Identity],
     refused: str,
 }
 
 fn identities(s: config.Settings, explicit: bool) -> Ids {
-    var ids = Ids { keys: List[keyfile.Key](), refused: "" }
+    var ids = Ids { list: List[auth.Identity](), refused: "" }
+    var seen = List[str]()
     for path in s.identities {
         if !fs.exists(path) {
             if explicit {
@@ -166,23 +170,37 @@ fn identities(s: config.Settings, explicit: bool) -> Ids {
             }
             continue
         }
+        var again = false
+        for p in seen {
+            if p == path {
+                again = true
+            }
+        }
+        if again {
+            continue
+        }
+        (mut seen).push(path)
+        let open = keyfile.open_mode(path)
+        if open >= 0 {
+            let half = keyfile.Key {
+                seed: List[byte](),
+                public: keyfile.public_half(path),
+                comment: "",
+            }
+            (mut ids.list).push(auth.Identity { key: half, path: path, open: open })
+            continue
+        }
         var name = ""
         let k = keyfile.load(path) else |e| {
             name = "{e}"
             keyfile.Key { seed: List[byte](), public: List[byte](), comment: "" }
         }
         if name != "" {
-            if name == "key_permissions" {
-                eprint("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r")
-                eprint("@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\r")
-                eprint("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r")
-                eprint("It is required that your private key files are NOT accessible by others.\r")
-            }
             eprint("burrow: {name}: {path} (no key bytes are printed)")
             ids.refused = name
             return ids
         }
-        (mut ids.keys).push(k)
+        (mut ids.list).push(auth.Identity { key: k, path: path, open: -1 })
     }
     ids
 }
@@ -200,7 +218,7 @@ fn run(s: config.Settings, pty: bool) -> int {
     if ids.refused != "" {
         return 255
     }
-    let keys = ids.keys
+    let keys = ids.list
     var why = ""
     var opts = transport.options(s.hostname, s.port)
     opts.known_hosts = copy s.known_hosts

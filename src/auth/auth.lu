@@ -219,16 +219,50 @@ fn joined(xs: List[str]) -> str {
     out
 }
 
-/// Logs `user` in with the first of `keys` the server accepts. On
+/// One identity to offer. A usable key has `open` -1. A key file that
+/// group or others may read has `open` its permission bits: burrow never
+/// signs with it, `key.public` is its public half (empty when it has none,
+/// `keyfile.public_half`), and `path` names it in the pinned `ssh`'s lines.
+pub struct Identity {
+    key: keyfile.Key,
+    path: str,
+    open: int,
+}
+
+/// What the login sends from identity `l.index` on, given which identities
+/// have a public half: the index of the next that has one (the lines are
+/// printed first for each before it that has none); -1 the `none` request,
+/// when none is left and no USERAUTH_FAILURE has come, so that the denial
+/// names the server's methods as the pinned `ssh`'s first `none` lets it;
+/// -2 the denial.
+pub fn next_offer(l: Login, has_public: List[bool]) -> int {
+    var i = l.index
+    while i < has_public.len {
+        if has_public[i] {
+            return i
+        }
+        i += 1
+    }
+    if l.last_methods.len == 0 && l.sent != 1 {
+        return -1
+    }
+    -2
+}
+
+/// Logs `user` in with the first of `ids` the server accepts. On
 /// `auth_refused`, `auth_no_publickey` and `auth_partial` the pinned
-/// `ssh`'s line (`user@host: Permission denied (…).`) is printed first.
+/// `ssh`'s line (`user@host: Permission denied (…).`) is printed first. A
+/// key file others can read is offered by its public half; when the server
+/// would take it, or when it has no public half, the pinned `ssh`'s lines
+/// for it are printed and it is passed over, never signed with
+/// (ci/readable-key-contract.json).
 pub fn login(
     mut c: transport.Conn,
     user: str,
     host: str,
-    keys: List[keyfile.Key],
+    ids: List[Identity],
 ) -> () ! refuse.Refusal {
-    if keys.len > 0 && !transport.server_accepts(c, "ssh-ed25519") {
+    if ids.len > 0 && !transport.server_accepts(c, "ssh-ed25519") {
         transport.note(
             mut c,
             "the server's server-sig-algs does not list ssh-ed25519 ({joined(c.sig_algs)}); no request was sent",
@@ -237,25 +271,27 @@ pub fn login(
     }
     var l = start()
     var errfile = fs.stderr()
-    if keys.len == 0 {
+    var has = List[bool]()
+    for id in ids {
+        (mut has).push(id.key.public.len > 0)
+    }
+    if ids.len == 0 {
         transport.send(mut c, none_request(user))?
         l.sent = 1
         say(c, "no identity: sent the none request")
     } else {
-        transport.send(mut c, query(user, keyfile.blob(keys[0].public)))?
-        l.sent = 2
-        say(c, "Offering public key: ED25519 {keyfile.fingerprint_line(keys[0])}")
+        go_on(mut c, mut l, user, host, ids, has)?
     }
     loop {
         let p = transport.next(mut c)?
-        let blob = if l.index < keys.len then keyfile.blob(keys[l.index].public) else List[byte]()
+        let blob = if l.index < ids.len then keyfile.blob(ids[l.index].key.public) else List[byte]()
         if transport.kind(p) == refuse.msg_userauth_failure() {
             // The pinned ssh's line for the two refusals a failure carries.
             let f = failure(p)?
             let methods = joined(f.methods)
             transport.note(
                 mut c,
-                "methods that can continue: {methods}; {l.index} of {keys.len} identities tried",
+                "methods that can continue: {methods}; {l.index} of {ids.len} identities tried",
             )
             if f.partial || !lists(f.methods, method()) {
                 eprint("{user}@{host}: Permission denied ({methods}).\r")
@@ -268,26 +304,70 @@ pub fn login(
             let text = banner_bytes(p)?
             fs.write_chunk(mut errfile, text) else {}
         } else if verdict == 2 {
-            say(c, "Server accepts key: ED25519 {keyfile.fingerprint_line(keys[l.index])}")
-            transport.send(mut c, sign_request(c.session_id, user, keys[l.index]))?
-            l.sent = 3
+            say(c, "Server accepts key: ED25519 {keyfile.fingerprint_line(ids[l.index].key)}")
+            if ids[l.index].open >= 0 {
+                // A file others can read: refused here, as the pinned ssh
+                // refuses it once the server would take it.
+                unprotected(ids[l.index])
+                l.index += 1
+                go_on(mut c, mut l, user, host, ids, has)?
+            } else {
+                transport.send(mut c, sign_request(c.session_id, user, ids[l.index].key))?
+                l.sent = 3
+            }
         } else if verdict == 3 {
             l.index += 1
-            if l.index >= keys.len {
-                let methods = joined(l.last_methods)
-                eprint("{user}@{host}: Permission denied ({methods}).\r")
-                transport.note(
-                    mut c,
-                    "methods that can continue: {methods}; {keys.len} identities tried",
-                )
-                return auth_refused
-            }
-            transport.send(mut c, query(user, keyfile.blob(keys[l.index].public)))?
-            l.sent = 2
-            say(c, "Offering public key: ED25519 {keyfile.fingerprint_line(keys[l.index])}")
+            go_on(mut c, mut l, user, host, ids, has)?
         } else if verdict == 4 {
             say(c, "Authentication succeeded ({if l.sent == 1 then "none" else "publickey"}).")
             return
         }
     }
+}
+
+// From identity `l.index` on (`next_offer`): the pinned ssh's lines for
+// each file others can read that has no public half, then the next query,
+// the `none` request, or the denial (`auth_refused`).
+fn go_on(
+    mut c: transport.Conn,
+    mut l: Login,
+    user: str,
+    host: str,
+    ids: List[Identity],
+    has: List[bool],
+) -> () ! refuse.Refusal {
+    let next = next_offer(l, has)
+    while l.index < ids.len && (next < 0 || l.index < next) {
+        unprotected(ids[l.index])
+        l.index += 1
+    }
+    if next >= 0 {
+        transport.send(mut c, query(user, keyfile.blob(ids[next].key.public)))?
+        l.sent = 2
+        say(c, "Offering public key: ED25519 {keyfile.fingerprint_line(ids[next].key)}")
+        return
+    }
+    if next == -1 {
+        transport.send(mut c, none_request(user))?
+        l.sent = 1
+        say(c, "every identity passed over: sent the none request")
+        return
+    }
+    let methods = joined(l.last_methods)
+    eprint("{user}@{host}: Permission denied ({methods}).\r")
+    transport.note(mut c, "methods that can continue: {methods}; {ids.len} identities tried")
+    return auth_refused
+}
+
+// The pinned ssh's lines for a key file others can read, each ending in
+// CR LF (measured): its path and its permission bits, never its bytes.
+fn unprotected(id: Identity) {
+    let m = id.open
+    eprint("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r")
+    eprint("@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\r")
+    eprint("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r")
+    eprint("Permissions 0{m / 64}{m / 8 % 8}{m % 8} for '{id.path}' are too open.\r")
+    eprint("It is required that your private key files are NOT accessible by others.\r")
+    eprint("This private key will be ignored.\r")
+    eprint("Load key \"{id.path}\": bad permissions\r")
 }
