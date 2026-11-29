@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "baseline": "3607ede026b537025bf7731c875d1502c2b095dc",
+  "scope": "the hostile-window-overrun row's dependence on scheduling; a test change only",
+  "sources": {
+    "rfc4254": "https://www.rfc-editor.org/rfc/rfc4254.txt sections 5.1 and 5.2; sha256 bfc727e9350067eaa49edeecc3d32f1e3518dd57cf3c36ceed02177156c5703f"
+  },
+  "basis": [
+    "RFC 4254 5.1: the initial window size is how many bytes of channel data may be sent to the sender of the open (or its confirmation) without adjusting the window.",
+    "RFC 4254 5.2: the window is how many bytes the other party can send before it must wait for the window to be adjusted. After receiving WINDOW_ADJUST, the recipient MAY send that many bytes more. Both parties MAY ignore all extra data sent after the allowed window is empty.",
+    "Neither section says when a receiver must or may widen its window. That is the receiver's own flow-control policy."
+  ],
+  "burrowd_rule": "src/schannel and src/ssession: burrowd opens its window (2 MiB) when the command starts. It gives it back only by bytes the command's stdin pipe has accepted, once that reaches half the window. Once the command's input is closed, input that can no longer be delivered is dropped and counted as given back. Data past the window is window_exceeded.",
+  "finding": "On the two-processor host the row's pure-Python client needs 6.71 s to seal its 65 x 32 KiB of channel data, against a command (`sleep 5`) that lives 5 s. The command exits before the overrun arrives. burrowd then drops the undeliverable input, gives the window back (the second WINDOW_ADJUST) and sends EOF, exit-status and CLOSE, so no overrun can happen. On faster hosts the overrun arrives while the command lives and the row passes.",
+  "decision": "burrowd is within RFC 4254 5.2 and its own stated rule: while the command lives, it widens the window only by what reached the command's input. Giving the window back for input dropped after the command can take no more keeps its buffering bounded, which is what the window is for. The row is wrong: it races its own transfer against the command's lifetime.",
+  "repair": "Test code only, in tools/check-server-hostile. Seal the whole overrun (exec request first, then 65 x 32 KiB of CHANNEL_DATA) before anything is sent. Send the exec request, wait for CHANNEL_SUCCESS, then send the sealed data in one write. The command lives far longer than the transfer (sleep 60). The row also requires that burrowd's window_exceeded DISCONNECT arrives with no EOF or exit-status before it, and records the time from CHANNEL_SUCCESS to the last byte sent.",
+  "no_product_change": "burrowd, its window policy and every other row stay as they are.",
+  "red_first": "The unchanged row is red on the two-processor host on both tiers at the baseline: got [93, 93, 96, 98, 97], no DISCONNECT.",
+  "plant": "Putting back the per-chunk sealing after the exec request with sleep 5 turns the repaired row red again on that host.",
+  "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. The repaired row 5 times per tier on the two-processor host, the plant once per tier, then the whole check-server-hostile suite on both tiers at the exact head. No retries."
+}
