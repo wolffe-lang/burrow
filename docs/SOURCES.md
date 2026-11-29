@@ -149,6 +149,12 @@ den's git is used only as its pinned binary, a black box (no git source or
 documentation was needed). The destination forms and first-value-wins are
 `ssh(1)` and `ssh_config(5)` as read for B2 and B3; nothing new was read there.
 
+Options after the destination, and which of several port or user values
+wins, were observed on the pinned `ssh` as a black box (`ssh -F none -G`,
+which prints the configuration it would use and connects nowhere), not read
+in any manual or source. The shapes, the results and the digests of the
+scripts and logs are in `ci/cli-options-contract.json`.
+
 den moved to `ac2332b` (den#65, which sends a plain ssh program word bare).
 Read there, as the consumer's: `src/transport/ssh.lu` (`ssh_program`,
 `ssh_argv`), `src/transport/channel.lu`, `CHANGELOG.md`,
