@@ -413,6 +413,85 @@ def hostile_input_closed_no_stall():
 
 
 @row
+def hostile_eow_input_delivered():
+    """A client's eow@openssh.com (OpenSSH PROTOCOL §2.1) says the client's
+    own output is closed: burrowd stops sending the command's output (DATA and
+    EXTENDED_DATA), closes its read end of the command's stdout, and still
+    delivers the client's later data to the command's input. The command reads
+    all its input and reports through its exit status: 11 when all 65536 bytes
+    came and its stdout write failed, 10 when they came and stdout stayed open,
+    3 when its input was short. A probe wanting a reply follows the request;
+    burrowd answers it in order, so its FAILURE marks that the request was
+    taken, and no output may follow it."""
+    cmd = (b'trap "" PIPE; n=$(wc -c); echo "out $n"; s=$?; echo "err $n" >&2; '
+           b'[ "$n" -eq 65536 ] || exit 3; exit $((10 + s))')
+    with Server("hostile-eow-input-delivered") as s:
+        c = logged_in(s)
+        c.open_session()
+        conf = c.recv()
+        check(conf[0] == 91, f"message {conf[0]} instead of the confirmation")
+        c.request(0, b"exec", True, string(cmd))
+        ok = c.recv()
+        check(ok[0] == 99, f"message {ok[0]} instead of CHANNEL_SUCCESS")
+        c.w.send(bytes([98]) + u32(0) + string(b"eow@openssh.com") + b"\x00")
+        c.w.send(bytes([98]) + u32(0) + string(b"probe@burrow.invalid") + b"\x01")
+        for _ in range(2):
+            c.w.send(bytes([94]) + u32(0) + string(b"y" * 32768))
+        c.w.send(bytes([96]) + u32(0))
+        seen, after, status, signal, failure, ended = [], [], None, None, False, False
+        c.s.settimeout(15)
+        try:
+            while True:
+                p = c._recv()
+                if p[0] in (2, 4, 80):
+                    continue
+                seen.append(p[0])
+                if p[0] == 1:
+                    raise Fail(f"burrowd disconnected: {disconnect_of([(1, p)])}; then {seen}")
+                if p[0] == 100 and not failure:
+                    failure = True
+                    continue
+                if failure and p[0] in (94, 95):
+                    r = Reader(p[5:])
+                    if p[0] == 95:
+                        r.u32()
+                    after.append((p[0], r.string()))
+                if p[0] == 98:
+                    r = Reader(p[5:])
+                    kind = r.string()
+                    r.boolean()
+                    if kind == b"exit-status":
+                        status = r.u32()
+                    elif kind == b"exit-signal":
+                        signal = r.string()
+                if p[0] == 97:
+                    c.w.send(bytes([97]) + u32(0))
+                    ended = True
+                    break
+        except (socket.timeout, TimeoutError, EOFError, OSError) as e:
+            seen.append(f"no CLOSE in 15 s ({type(e).__name__})")
+        lines = s.b.conn_lines(settle=5)
+        c.close()
+    wrong = []
+    if not failure:
+        wrong.append("no FAILURE for the probe")
+    if status != 11:
+        why = {3: "the command's input was short", 10: "its stdout stayed open"}.get(status, "")
+        wrong.append(f"exit status {status}" + (f" ({why})" if why else "")
+                     + (f", exit-signal {signal!r}" if signal is not None else ""))
+    if after:
+        wrong.append(f"output after the request: {after[:3]}")
+    if 96 not in seen:
+        wrong.append("no EOF")
+    if not ended:
+        wrong.append("no CLOSE")
+    if any(" outcome window_exceeded " in x + " " for x in lines):
+        wrong.append(f"burrowd logged an overrun: {lines[-2:]}")
+    check(not wrong, "; ".join(wrong) + f"; burrowd sent {seen}")
+    return "all 65536 bytes delivered after the request, stdout closed, no output after it; EOF, exit 11, CLOSE"
+
+
+@row
 def hostile_requests_refused():
     """Every request burrowd refuses, each wanting a reply: CHANNEL_FAILURE
     for each, the session still serves, and the log names them all."""
