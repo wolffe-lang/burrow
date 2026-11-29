@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "supersedes": "ci/rekey-overlap-contract.json, before any forcing code for it was committed",
+  "baseline": "06955e4e33aba039118670eef88d6aa0413b923a",
+  "runtime_source": "8210e772e48274dac0f98873a90ef74731ef6fff",
+  "scope": "test-only forcing of a PING that crosses a re-exchange the server started; no product change and no repair",
+  "sources": {
+    "rfc4253": "https://www.rfc-editor.org/rfc/rfc4253.txt sections 6.4, 7.1, 7.3, 9 and 11; sha256 b471173305154f6c66facffcf7a4a25fc5c32765cb30542120be6c20a88f1ed3",
+    "protocol": "OpenSSH PROTOCOL at V_10_0_P2 sections 1.9 and 1.10; sha256 62ef4f89e323fc357321cdbd39200c53f5dc95af22080900b603c240a1c41ed2"
+  },
+  "client": "The committed client of each tier, built from the head snapshot with the commands tools/build uses, unmodified. Its argv is the rekey-by-server row's except that -p names the relay. BURROW_REKEY_TRACE=metadata-v1 turns on the existing metadata trace.",
+  "server": "The pinned sshd with the row's configuration lines and RekeyLimit 32K, at LogLevel DEBUG3.",
+  "traffic": "256K",
+  "server_rekey_limit": "32K",
+  "receive_timeout_ms": 30000,
+  "outer_timeout_seconds": 120,
+  "barrier_timeout_seconds": 10,
+  "retries": 0,
+  "relay": "A loopback TCP relay between the client and the server forwards every byte unmodified and in order. It keeps byte counts only. It never parses, alters, drops or stores the encrypted stream.",
+  "arm": "Before it forwards any bytes from the client, the relay reads whatever the client has written to stderr. The client prints its authentication-success line before it sends its first traffic packet. So the hold is in place before any traffic reaches the server, and therefore before the server can start a re-exchange.",
+  "modes": {
+    "pass": "No hold.",
+    "early": "Hold server-to-client bytes from the authentication-success line. Release them once the server log shows the server has sent its re-exchange KEXINIT.",
+    "forced": "The same hold. Release only after the client's trace reports ping-send-return and the server log shows the server has sent its re-exchange KEXINIT."
+  },
+  "witness": {
+    "client": "forced: ping-send-return falls in epoch 1 with no server re-exchange before it. The next trace event is the server-started rekey-enter, with the same tx_next. That exchange then completes (epoch 2).",
+    "server": "forced: the server sends exactly one KEXINIT after authentication. It reads at least one IGNORE between that KEXINIT and the client's. The read sequence number it resets at that exchange's NEWKEYS equals the PING's tx_next plus three, so the PING, KEXINIT, ECDH_INIT and NEWKEYS were all read in epoch 1.",
+    "relay": "The hold is armed before release, more than zero bytes are held at release, no byte is left queued, and the byte counts balance.",
+    "early": "The server-started rekey-enter comes before ping-send-enter, and the forced witness rejects the run."
+  },
+  "samples_per_tier": {"forced": 5, "early": 1, "pass": 1},
+  "tiers": ["native", "release"],
+  "expected": {
+    "forced": "Exit 255 after authentication and a completed re-exchange, with the 30000 ms no-bytes timeout and no PONG.",
+    "early": "PONG received.",
+    "pass": "PONG received."
+  },
+  "falsifier": "A forced run that passes its witness and receives the PONG falsifies the prediction. It is kept and reported, never retried.",
+  "classification": "A witness failure is a harness failure, never a red. A control failure is kept and reported, never retried.",
+  "interpretation": "The forcing shows one controlled schedule. On its own it does not explain why the untraced release build reached that schedule more often."
+}
