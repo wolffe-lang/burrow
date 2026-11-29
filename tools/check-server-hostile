@@ -284,7 +284,10 @@ def hostile_input_dropped_given_back():
         c.s.settimeout(10)
         adjusts, seen = [], []
         while len(adjusts) < 2:
-            p = c._recv()
+            try:
+                p = c._recv()
+            except (socket.timeout, TimeoutError):
+                raise Fail(f"no give-back WINDOW_ADJUST within 10 s (adjusts {adjusts}; then {seen})")
             seen.append(p[0])
             if p[0] == 1:
                 raise Fail(f"burrowd disconnected before giving the window back: {disconnect_of([(1, p)])}")
