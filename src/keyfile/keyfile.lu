@@ -406,9 +406,6 @@ pub fn header_feed(mut r: HeaderReader, b: byte) -> bool {
             }
         }
     }
-    if r.state == 0 && r.raw.len >= header_cap() {
-        r.state = 2
-    }
     r.state == 0
 }
 
