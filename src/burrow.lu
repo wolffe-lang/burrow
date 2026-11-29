@@ -75,7 +75,9 @@ fn traffic(mut c: transport.Conn, total: int) -> () ! refuse.Refusal {
     var ping = List[byte]()
     wire.put_u8(mut ping, refuse.msg_ping())
     wire.put_text(mut ping, "burrow traffic {total}")
+    transport.rekey_trace(c, "ping-send-enter", refuse.msg_ping(), ping.len)
     transport.send(mut c, ping)?
+    transport.rekey_trace(c, "ping-send-return", refuse.msg_ping(), ping.len)
     var back = transport.next(mut c)?
     while transport.kind(back) == refuse.msg_global_request() {
         // The pinned sshd announces its host keys after a login

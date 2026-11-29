@@ -71,6 +71,7 @@
 //! whole state from the worker that authenticated it to the session that
 //! serves it (`src/burrowd.lu`). Everything else here serves both roles.
 
+use std.env
 use std.fs
 use std.list
 use std.net
@@ -175,6 +176,24 @@ pub struct Conn {
     peer_ext: bool,
     authed: bool,
 }
+
+// rekey-meta helper begin
+/// Opt-in client diagnostic; all fields are fixed event names or integers.
+pub fn rekey_trace(c: Conn, event: str, message: int, length: int) {
+    let word = env.get("BURROW_REKEY_TRACE") else ""
+    if word != "metadata-v1" || c.server {
+        return
+    }
+    if event != "ping-send-enter" && event != "ping-send-return" &&
+        event != "rekey-enter" && event != "rekey-complete" && event != "pong-receipt" {
+        return
+    }
+    let now = time.monotonic_ns()
+    eprint(
+        "rekey-meta v=1 event={event} t_ns={now} type={message} len={length} tx_next={c.tx.seq} rx_next={c.rx.seq} epoch={c.exchanges} by_us={c.by_us} by_server={c.by_server}",
+    )
+}
+// rekey-meta helper end
 
 fn say(c: Conn, level: int, msg: str) {
     if c.opts.verbose >= level {
@@ -341,6 +360,11 @@ fn buffered_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
         note(mut c, "a packet with an empty payload")
         return malformed
     }
+    // rekey-meta pong begin
+    if !c.server && kind(o.payload) == refuse.msg_pong() {
+        rekey_trace(c, "pong-receipt", refuse.msg_pong(), o.payload.len)
+    }
+    // rekey-meta pong end
     o.payload
 }
 
@@ -561,6 +585,7 @@ fn changed_banner(fp: str, files: List[str], offending: str) {
 // One key exchange: the first when `exchanges` is 0, a re-exchange
 // otherwise. `theirs` is the server's KEXINIT when it started this one.
 fn exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
+    rekey_trace(c, "rekey-enter", refuse.msg_kexinit(), theirs.len)
     let initial = c.exchanges == 0
     let cookie = entropy.draw(mut c.pool, 16)?
     let ours = kex.our_proposal(cookie)
@@ -690,6 +715,7 @@ fn exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
     say(c, 1, "SSH2_MSG_NEWKEYS received")
     c.exchanges += 1
     c.keyed_at_ns = time.monotonic_ns()
+    rekey_trace(c, "rekey-complete", refuse.msg_newkeys(), got.len)
 }
 
 fn on_ext_info(mut c: Conn, p: List[byte]) -> () ! refuse.Refusal {
