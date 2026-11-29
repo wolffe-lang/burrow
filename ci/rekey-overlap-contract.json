@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "baseline": "8210e772e48274dac0f98873a90ef74731ef6fff",
+  "scope": "test-only deterministic overlap; no production repair",
+  "sources": [
+    "https://www.rfc-editor.org/rfc/rfc4253.txt#section-7",
+    "https://www.rfc-editor.org/rfc/rfc4253.txt#section-9",
+    "https://github.com/openssh/openssh-portable/blob/V_10_0_P2/PROTOCOL"
+  ],
+  "traffic": "256K",
+  "server_rekey_limit": "32K",
+  "receive_timeout_ms": 30000,
+  "outer_timeout_seconds": 120,
+  "barrier_timeout_seconds": 10,
+  "retries": 0,
+  "tiers": ["native", "release"],
+  "samples_per_tier": 3,
+  "forcing": "A test-only generated client waits at traffic entry while an opaque loopback relay arms a downstream hold. Before PING it waits for the oracle to log a second KEXINIT and for the relay to retain downstream bytes. After PING send returns, the relay releases every held byte in order. No encrypted byte is inspected, modified, dropped or persisted.",
+  "production_source_changes": false,
+  "generation_guard": "Only three scheduling barriers and their helper/imports may be added to a copied client entry point. All transport source, protocol calls, message data and timeout values remain identical to the committed snapshot.",
+  "witness": "Require barriers in order, a server rekey KEXINIT before permitting PING, held downstream bytes before PING, PING return before release, subsequent client rekey completion, and byte-count conservation through the relay. Classify missing ordering evidence as a harness failure, never a reproduced bug.",
+  "expected_red": "The PONG-required assertion fails with authenticated exit 255 and the original no-bytes timeout after completed rekey, with no PONG receipt. A success falsifies this forcing prediction and is retained, not retried away.",
+  "controls": "The same generated client with no hold must complete the existing row; malformed witness transcripts must be rejected. Both tiers use the same frozen generator and relay.",
+  "interpretation": "The forcing proves a controlled scheduling case, not the unmodified failure's root cause. Report specifications, row-versus-client behavior, and repair options separately. Do not implement a repair."
+}
