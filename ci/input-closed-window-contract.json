@@ -18,5 +18,14 @@
   "repair": "In src/ssession turn_once's closed-input branch, after counting the dropped input, send the WINDOW_ADJUST that schannel.adjust_msg gives, exactly as the write path does. Correct src/schannel's module note on windows to say the window is given back for input the command read or burrowd dropped once the command closed its input.",
   "plant": "Removing that one adjustment from the closed-input branch turns the row red again.",
   "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. The row red first on both tiers; then 5 times per tier green at the exact head; the plant once per tier; then the whole check-server-hostile and check-server suites and the unit rows on both tiers at the exact head. No retries.",
-  "unchanged": "No pin, oracle, image or workflow change. The window's size, the half-window rule and every refusal stay as they are."
+  "unchanged": "No pin, oracle, image or workflow change. The window's size, the half-window rule and every refusal stay as they are.",
+  "amendments": [
+    {
+      "before": "any take",
+      "witness": "basis",
+      "frozen": "RFC 4254 5.3: no message tells the peer that its data will not be read.",
+      "missed": "OpenSSH's PROTOCOL 2.1 (V_10_0_P2, sha256 62ef4f89e323fc357321cdbd39200c53f5dc95af22080900b603c240a1c41ed2) defines eow@openssh.com for exactly that. An endpoint sends it when the local output of a session channel is closed or fails to write, and the peer SHOULD cease sending data. burrowd already honours it from a client but does not send it.",
+      "corrected": "RFC 4254 has no such message; PROTOCOL 2.1 adds one as an extension. It is only a SHOULD for the peer, and the note says OpenSSH sends it only to peers it identifies as OpenSSH by banner. So a client may keep sending regardless, and the window give-back stays necessary for every client. Sending eow@openssh.com from burrowd is a separate possible change, outside this one."
+    }
+  ]
 }
