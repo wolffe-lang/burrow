@@ -85,5 +85,34 @@ fn main() {
         partial: false,
     }
     assert(f.methods.len == 2 && f.methods[1] == "password" && f.partial)
-    print("auth: query, signed data and request as vectorgen's; 18 transitions; the banner")
+    // What the login sends next (ci/readable-key-contract.json): the next
+    // identity with a public half, those before it without one passed over
+    // with their lines; else the `none` request when no failure has come;
+    // else the denial.
+    assert(auth.next_offer(auth.start(), bools("1")) == 0)
+    assert(auth.next_offer(auth.start(), bools("01")) == 1)
+    assert(auth.next_offer(auth.start(), bools("001")) == 2)
+    assert(auth.next_offer(auth.start(), bools("0")) == -1)
+    assert(auth.next_offer(auth.start(), bools("")) == -1)
+    var publickey = List[str]()
+    (mut publickey).push("publickey")
+    let failed = auth.Login { index: 1, sent: 2, last_methods: publickey }
+    assert(auth.next_offer(failed, bools("1")) == -2)
+    assert(auth.next_offer(failed, bools("101")) == 2)
+    let accepted = auth.Login { index: 2, sent: 2, last_methods: List[str]() }
+    assert(auth.next_offer(accepted, bools("11")) == -1)
+    let closing = auth.Login { index: 1, sent: 1, last_methods: List[str]() }
+    assert(auth.next_offer(closing, bools("0")) == -2)
+    print(
+        "auth: query, signed data and request as vectorgen's; 18 transitions; the banner; 9 next offers",
+    )
+}
+
+// `1` for an identity with a public half, `0` for one without.
+fn bools(s: str) -> List[bool] {
+    var out = List[bool]()
+    for c in s.bytes() {
+        (mut out).push(c as int == 49)
+    }
+    out
 }
