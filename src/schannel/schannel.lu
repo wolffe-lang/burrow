@@ -615,6 +615,7 @@ pub fn on(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
             // PROTOCOL §2.1: the client's own output is closed, so burrowd
             // stops sending (`src/ssession`); the program's input stays open.
             ch.eow = true
+            s.close_input = true
             s.info = "eow@openssh.com: the client takes no more output"
             return s
         }
