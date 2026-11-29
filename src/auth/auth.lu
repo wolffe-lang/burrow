@@ -347,12 +347,6 @@ fn go_on(
         say(c, "Offering public key: ED25519 {keyfile.fingerprint_line(ids[next].key)}")
         return
     }
-    if next == -1 {
-        transport.send(mut c, none_request(user))?
-        l.sent = 1
-        say(c, "every identity passed over: sent the none request")
-        return
-    }
     let methods = joined(l.last_methods)
     eprint("{user}@{host}: Permission denied ({methods}).\r")
     transport.note(mut c, "methods that can continue: {methods}; {ids.len} identities tried")
