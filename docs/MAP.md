@@ -359,7 +359,7 @@ Three black-box findings shape B1:
 | `ci/oracle-image-test.py`, `ci/oracle-image-engine-test.py` | hermetic identity/invalidation/corruption rows; real load with pull/build denied, offline probes and unchanged oracle binary digests |
 | `tools/oracle-assets`, `ci/oracle-assets-contract.json` | a host-readable archive of the verified compiler/std and complete installed oracle; full inventory, confined paths/links and preserved modes; restored inside the image and checked against the same pins |
 | `ci/oracle-assets-test.py`, `ci/oracle-assets-engine-test.py` | unreadable-file, complete-helper, cold/warm, identity, corruption/path, no-row-data and failed-save controls; real installed-file ownership fixture and archive round-trip |
-| `tools/check-session` | B2 and B3's rows: authentication, keys, known_hosts (the user's and the system's files), the session, the shell with no pty, and the command line, against the pinned `sshd`, `ssh` and `ssh-keygen` |
+| `tools/check-session` | B2 and B3's rows: authentication, keys, known_hosts (the user's and the system's files), the session, the shell with no pty, and the command line, line endings included, against the pinned `sshd`, `ssh` and `ssh-keygen`; it runs only on Linux, in the pinned container that holds them (the macOS job runs the unit rows, `tools/check-server-local` and the release path's dry run) |
 | `tools/check-hostile` | a scripted server that misbehaves (`tools/fakeserver.py`, built on `tools/vectorgen.py`'s primitives) |
 | `tools/nistvec.py` | NIST's SHA-1 and HMAC-SHA1 vectors (`ci/vectors/nist-sha1.rsp`), regenerated and compared |
 | `tools/measure-session` | login to first byte and `cat` throughput against the pinned `ssh`, held to stated margins |
