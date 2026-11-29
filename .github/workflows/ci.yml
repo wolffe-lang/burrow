@@ -156,6 +156,12 @@ jobs:
       - name: Transport rows against the pinned sshd, release
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-transport --bin target/release/burrow
+      - name: A PING forced across a re-exchange the pinned sshd started, native
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tools/in-container sh -c 'python3 -I tools/check-rekey-crossing.py --self-test && python3 -I tools/check-rekey-crossing.py --tier native --mode forced --index 0'
+      - name: A PING forced across a re-exchange the pinned sshd started, release
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tools/in-container python3 -I tools/check-rekey-crossing.py --tier release --mode forced --index 0
       - name: Session rows against the pinned sshd, ssh and ssh-keygen, native
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-session --bin target/native/burrow
