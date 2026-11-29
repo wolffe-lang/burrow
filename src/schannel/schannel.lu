@@ -46,7 +46,8 @@
 //!
 //! **Windows** (§5.2): burrowd sends no more than the client's window and
 //! maximum packet allow, and gives its own window back by what the command
-//! has read, once that reaches half of it. Data past burrowd's window is
+//! has read, or by what burrowd dropped once the command closed its input,
+//! once that reaches half of it. Data past burrowd's window is
 //! `window_exceeded`, past its maximum packet `channel_packet_too_large`,
 //! an adjustment past 2^32 − 1 `window_overflow`, data after the client's
 //! EOF or CLOSE `channel_closed`, a message for a channel burrowd did not
