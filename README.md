@@ -30,6 +30,12 @@ burrow-keygen -l -f path        # the fingerprint
 `-V` prints `burrow_<version>, burrow (wolf)` on stderr and exits 0, as
 `ssh -V` prints its one line, before any file is read or connection made.
 
+Options may follow the destination as well as precede it, as with the
+pinned `ssh`: `burrow host -p 2222 cmd` connects to port 2222 and runs
+`cmd`. Reading stops at the first word that is not an option, which starts
+the remote command, or at a `--`, which is dropped; after a `--` before the
+destination no option is read at all.
+
 `-o` and `~/.ssh/config` (`Host` and `Match host` blocks) take `BatchMode`,
 `ClearAllForwardings`, `ConnectTimeout`, `ControlMaster no`, `ControlPath
 none`, `EscapeChar`, `GlobalKnownHostsFile`, `HashKnownHosts`, `HostKeyAlias`,
