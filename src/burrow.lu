@@ -162,7 +162,7 @@ fn identities(s: config.Settings, explicit: bool) -> Ids {
         if !fs.exists(path) {
             if explicit {
                 // The pinned ssh ends this one line in LF on every kind of stderr.
-                eprint("Warning: Identity file {path} not accessible: No such file or directory.")
+                eprint("Warning: Identity file {path} not accessible: No such file or directory.\r")
             }
             continue
         }
