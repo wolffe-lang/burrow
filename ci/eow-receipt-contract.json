@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "baseline": "5ac63aae869c648a75074993bf460223dce5da2f",
+  "scope": "what burrowd and burrow do when the peer sends eow@openssh.com: burrowd's reading of a client's request is corrected, and burrow's existing reading of a server's request is pinned by a row",
+  "sources": {
+    "protocol": "OpenSSH PROTOCOL at V_10_0_P2, section 2.1; sha256 62ef4f89e323fc357321cdbd39200c53f5dc95af22080900b603c240a1c41ed2",
+    "rfc4254": "https://www.rfc-editor.org/rfc/rfc4254.txt sections 5.2, 5.3 and 5.4; sha256 bfc727e9350067eaa49edeecc3d32f1e3518dd57cf3c36ceed02177156c5703f"
+  },
+  "basis": [
+    "PROTOCOL 2.1: eow@openssh.com is sent by an endpoint when the local output of a session channel is closed or experiences a write error. It asks the peer to cease sending data to it while the channel stays open for the sender to send data to the peer.",
+    "PROTOCOL 2.1: on receiving it, the peer SHOULD cease sending data of the channel and MAY signal the process from which the channel data originates (e.g. by closing its read file descriptor). The channel remains open, and more data may still be sent in the other direction.",
+    "So a client's eow@openssh.com is about burrowd's sending, not the client's: burrowd stops sending the command's output, and the client's data is still the command's input.",
+    "RFC 4254 5.2: CHANNEL_EXTENDED_DATA is data of the channel too (stderr from a session is its example) and takes the same window. 5.3: EOF says only that its sender will send no more; CLOSE ends both directions. 5.4: a request with want reply FALSE gets no response; one that is not recognized gets CHANNEL_FAILURE."
+  ],
+  "today": {
+    "burrowd": "src/schannel takes a client's eow@openssh.com as 'no more input to the command': it sets close_input, so src/ssession closes the command's input once what is held is written, and every later CHANNEL_DATA is counted as consumed and never delivered. The command's output is still sent. On a pty the input is not closed (bw06), but data after the request is still dropped and never given back. This is the reverse of PROTOCOL 2.1. The amendment in ci/input-closed-window-contract.json said burrowd 'already honours it from a client': it reads it backwards.",
+    "burrow": "src/channel sets eow on a server's eow@openssh.com and src/session stops reading its input for the channel (want_in). The channel stays open; output, exit status and CLOSE are taken as usual. No row covers it."
+  },
+  "observation": {
+    "what": "One wire observation of the pinned sshd (10.0p2, the oracle image) receiving eow@openssh.com from tools/fakeclient.py with its own identification (SSH-2.0-fakeclient_0). After CHANNEL_SUCCESS the client sent eow@openssh.com (want reply FALSE), an unrecognized request wanting a reply, 65536 bytes and EOF. The command was `trap \"\" PIPE; n=$(wc -c); echo \"err1 $n\" >&2; echo \"out $n\"; s=$?; echo \"err2 $s\" >&2; [ \"$n\" -eq 65536 ] && exit $((10 + s)); exit 3`.",
+    "seen": "CHANNEL_FAILURE for the unrecognized request, then exit-status 11, then CLOSE. So all 65536 bytes reached the command and its stdout write failed as on a closed pipe. No CHANNEL_DATA and no CHANNEL_EXTENDED_DATA came, although the command wrote two lines to stderr. No CHANNEL_EOF came. sshd's DEBUG2 log: 'rcvd eow', 'chan_shutdown_read', 'input open -> closed', with its efd still listed as read.",
+    "not_measured": "Whether the command's stderr writes failed. Nothing is claimed about sshd's source.",
+    "records": "script sha256 ab3cf88292c40c7c683b8ed3074f26e94339539d639bf4342623108432122042; log sha256 be221bec7a41ac203c34090df654f521d66c349ddfb722c95b412b96132b215f"
+  },
+  "rule": {
+    "burrowd": "On a client's eow@openssh.com on a session without a pty, burrowd from then on sends no CHANNEL_DATA and no CHANNEL_EXTENDED_DATA. It closes its read end of the command's stdout at once, so the command's next write there fails as on a closed pipe (the MAY of PROTOCOL 2.1). It keeps reading the command's stderr to its end and discards it, whatever the client's window, so a command that writes errors is not stopped by them. The client's data is still written to the command's input, with the window given back by the existing rules, and the client's EOF still closes it. The channel ends as today: EOF, exit-status or exit-signal, CLOSE, once the command has ended and its stderr has ended. A request that comes before the command starts takes effect when it starts; a second one changes nothing.",
+    "extended_data": "Stopped as well as ordinary data: PROTOCOL 2.1 asks the peer to cease sending data of the channel, RFC 4254 5.2 makes extended data data of the channel, and the observed sshd sent none after the request. stderr is drained rather than closed because PROTOCOL 2.1's MAY names the read file descriptor of the process the data comes from, and the observation did not show sshd closing the command's stderr.",
+    "eof": "Kept: RFC 4254 5.3 says a party that will send no more data SHOULD send EOF. The observed sshd sent none; burrowd's EOF goes out with the end as it does today.",
+    "pty": "A pty session takes the request and ignores it, as notes/bw06 says: input and output go on. The data after it, dropped today, is delivered.",
+    "burrow": "Unchanged: on a server's eow@openssh.com, burrow stops reading its input for the channel and sends no more CHANNEL_DATA, keeps the channel, writes the server's output, and exits with the server's status."
+  },
+  "rows": {
+    "hostile-eow-input-delivered": "tools/check-server-hostile. The fake client opens a session and execs `trap \"\" PIPE; n=$(wc -c); echo \"out $n\"; s=$?; echo \"err $n\" >&2; [ \"$n\" -eq 65536 ] || exit 3; exit $((10 + s))`. After CHANNEL_SUCCESS it sends eow@openssh.com (want reply FALSE), then probe@burrow.invalid wanting a reply, then 65536 bytes in two packets, then EOF. burrowd handles a channel's messages in the order they come, so its CHANNEL_FAILURE for the probe marks that it has taken the request. The row passes only with that FAILURE, no CHANNEL_DATA or CHANNEL_EXTENDED_DATA after it, then EOF, exit-status 11 (all input read, stdout closed) and CLOSE within 15 s, no DISCONNECT, and no window_exceeded in burrowd's log. Every failed check is named in one line.",
+    "hostile-eow-stops-input": "tools/check-hostile. burrow runs `cat` against tools/fakeserver.py, its input an endless stream, the server's window 2^31 - 1 so the window never stops it. Once the first CHANNEL_DATA arrives the server sends eow@openssh.com (want reply FALSE), then probe@burrow.invalid wanting a reply; burrow answers it CHANNEL_FAILURE in order. The row passes only if some data came before that FAILURE, none comes in the 2 s after it, and once the server sends 'after eow' as data, exit-status 0, EOF and CLOSE, burrow exits 0 with exactly that output."
+  },
+  "red_first": "hostile-eow-input-delivered is committed before the repair and seen red on both tiers: today the command gets none of the input (exit status 3) and its output comes over the wire. hostile-eow-stops-input pins existing behaviour, so it is green at the baseline on both tiers; if it is red there, work stops and that is reported.",
+  "repair": "src/schannel: a client's eow@openssh.com no longer closes the command's input, and data after it is the command's input; the module note says what the request means. src/ssession: after a client's request on a session without a pty, close the command's stdout read end, send no output, and read stderr to its end and discard it whatever the window. burrow's client code is not changed.",
+  "plants": [
+    "Putting back the closing of the command's input on a client's request turns hostile-eow-input-delivered red (exit status 3).",
+    "Skipping the stop of output (stdout left open and output sent) turns hostile-eow-input-delivered red (exit status 10, output after the FAILURE).",
+    "Removing the eow test from src/session's want_in turns hostile-eow-stops-input red (data after the FAILURE)."
+  ],
+  "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. hostile-eow-input-delivered red first on both tiers; hostile-eow-stops-input green at the baseline on both tiers. Then both rows 5 times per tier green at the exact head; each plant once per tier; then the whole check-server-hostile, check-hostile and check-server suites and check-test at the exact head, the suites on both tiers. No retries.",
+  "unchanged": "No pin, oracle, image or workflow change. burrowd does not send eow@openssh.com (that is a separate decision). The window rules, the client's EOF and every refusal stay as they are. notes/ are left as they are."
+}
