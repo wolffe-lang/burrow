@@ -7,9 +7,12 @@
 //! **The command line:** `ssh [-TtVv] [-e escape_char] [-F configfile]
 //! [-i identity_file] [-l login_name] [-o option] [-p port] [--]
 //! destination [command [argument ...]]`, destination `[user@]host` or
-//! `ssh://[user@]host[:port]`. The arguments after the destination are the
-//! remote command, joined with single spaces (`ssh(1)`). It is what den's
-//! ssh transport passes (its argv shapes are in `src/config_test.lu`).
+//! `ssh://[user@]host[:port]`. Options are read after the destination too,
+//! as the pinned ssh reads them: up to the first word that is not an option,
+//! or a `--`, which is dropped; a `--` before the destination ends them for
+//! good. The words left are the remote command, joined with single spaces
+//! (`ssh(1)`). It is what den's ssh transport passes (its argv shapes are in
+//! `src/config_test.lu`).
 //!
 //! **Keywords**, from `-o` and the config file alike: `BatchMode`,
 //! `ClearAllForwardings`, `ConnectTimeout`, `ControlMaster` (`no` only), `EscapeChar`,
@@ -691,13 +694,31 @@ pub fn parse_args(args: List[str]) -> Settings {
     var i = 0
     var cli_user = ""
     var cli_port = 0
-    while i < args.len && s.refusal == "" && s.host == "" {
+    // Options are read before the destination and after it, as the pinned
+    // ssh reads them: after it up to the first word that is not an option,
+    // or a `--`, which is dropped. A `--` before the destination ends them
+    // for good. The words left are the command.
+    var reading = true
+    while i < args.len && s.refusal == "" {
         let a = args[i]
+        if s.host != "" {
+            if !reading {
+                break
+            }
+            if a == "--" {
+                i += 1
+                break
+            }
+            if !(a.starts_with("-") && a.len > 1) {
+                break
+            }
+        }
         if a == "--" {
             i += 1
             if i < args.len {
                 destination(mut s, args[i])
             }
+            reading = false
         } else if a.starts_with("--") {
             // The test options below are load and window size only (each
             // held inert for security by a transport row). There is no
