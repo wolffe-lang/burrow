@@ -283,6 +283,10 @@ pub fn open_mode(path: str) -> int {
 /// else the public key in the file's own header (`header_public`); empty
 /// when neither gives one. The pinned `ssh` takes it so (measured).
 pub fn public_half(path: str) -> List[byte] {
+    let h = header_public(path)
+    if h.len == 32 {
+        return h
+    }
     let line = fs.read_text(path + ".pub") else ""
     if line != "" {
         let a = public_of_line(line) else List[byte]()
@@ -290,7 +294,7 @@ pub fn public_half(path: str) -> List[byte] {
             return a
         }
     }
-    header_public(path)
+    List[byte]()
 }
 
 /// The public key in the header of the key file at `path`, or empty. The
