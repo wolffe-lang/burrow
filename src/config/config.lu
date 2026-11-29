@@ -722,7 +722,7 @@ pub fn parse_args(args: List[str]) -> Settings {
             if i < args.len {
                 destination(mut s, args[i])
             }
-            reading = false
+            reading = i < 0
         } else if a.starts_with("--") {
             // The test options below are load and window size only (each
             // held inert for security by a transport row). There is no
