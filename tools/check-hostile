@@ -256,6 +256,50 @@ def transport_mid_session():
     return "; ".join(notes)
 
 
+@row
+def ping_during_own_rekey():
+    """burrow starts a re-exchange (RekeyLimit 16K, traffic before the login)
+    and a PING is in flight when its KEXINIT reaches the server. From its
+    KEXINIT to its NEWKEYS burrow may send only key exchange messages (RFC
+    4253 §7.1); the PONG it owes comes after, once, with the PING's data
+    (PROTOCOL §1.9)."""
+    data = fakeserver.string(b"in flight")
+
+    def script(s, w):
+        w.s.settimeout(20)
+        rekeyed = False
+        while True:
+            p = w.recv()
+            if p[0] == 2:
+                continue
+            if p[0] == 192:  # burrow's own PING at the end of its traffic
+                w.send(bytes([193]) + p[1:])
+            elif p[0] == 193:
+                s.event("pong-after", p[1:])
+            elif p[0] == 20:
+                between = s.rekex(w, p, before=[] if rekeyed else [bytes([192]) + data])
+                s.event("between" if not rekeyed else "between-later", [q[0] for q in between],
+                        [q[1:] for q in between if q[0] == 193])
+                rekeyed = True
+            else:
+                s.event("then", p[0])
+                return
+
+    with fakeserver.FakeServer(script, stage="auth") as f:
+        r = burrow(f, "-v", "-o", "RekeyLimit=16K", "--test-preauth", "--test-traffic=24K")
+    ev = f.record["events"]
+    between = [e for e in ev if e[0] == "between"]
+    check(between, f"burrow started no re-exchange; events {ev}; server {f.record['error']}; {tail(r.stderr)}")
+    types, early = between[0][1], between[0][2]
+    check(types == [], f"burrow sent {types} between its KEXINIT and its NEWKEYS (PONG data {early})")
+    later = [t for e in ev if e[0] == "between-later" for t in e[1]]
+    check(later == [], f"burrow sent {later} inside a later re-exchange")
+    pongs = [e[1] for e in ev if e[0] == "pong-after"]
+    check(pongs == [data], f"PONGs after the exchange: {pongs}, wanted one carrying the PING's data")
+    check(("then", 50) in ev, f"burrow did not go on to the login; events {ev}; {tail(r.stderr)}")
+    return "PONG after NEWKEYS, once"
+
+
 def main():
     global BIN
     ap = argparse.ArgumentParser()
