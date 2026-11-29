@@ -36,6 +36,15 @@ pinned `ssh`: `burrow host -p 2222 cmd` connects to port 2222 and runs
 the remote command, or at a `--`, which is dropped; after a `--` before the
 destination no option is read at all.
 
+When the port or the user is given more than once, the first given wins,
+wherever it stands: the port from `-p`, `-o Port=` or an `ssh://`
+destination's port, the user from `-l`, `-o User=` or the destination's
+`user@`. So `-p 1 -o Port=2 host` is port 1 and `bob@host -l carol` is bob.
+The escape character (`-e`) and the config file (`-F`) are the last given,
+and identity files (`-i`) add up in order. This is a change: burrow used to
+take the last `-p` and `-l`, and to let `-o Port=` beat `-p` and `-l` beat
+the destination's user.
+
 `-o` and `~/.ssh/config` (`Host` and `Match host` blocks) take `BatchMode`,
 `ClearAllForwardings`, `ConnectTimeout`, `ControlMaster no`, `ControlPath
 none`, `EscapeChar`, `GlobalKnownHostsFile`, `HashKnownHosts`, `HostKeyAlias`,
