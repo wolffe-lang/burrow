@@ -54,7 +54,9 @@ fn program() -> str {
 }
 
 // Sends IGNORE messages carrying `total` bytes, then a PING, and waits for
-// the PONG: the traffic rows' load, under which re-exchanges happen.
+// its PONG: the traffic rows' load, under which re-exchanges happen. Each
+// re-exchange the server completes while a PING is outstanding is followed
+// by a new PING.
 fn traffic(mut c: transport.Conn, total: int) -> () ! refuse.Refusal {
     var data = List[byte]()
     var i = 0
@@ -78,26 +80,61 @@ fn traffic(mut c: transport.Conn, total: int) -> () ! refuse.Refusal {
     transport.rekey_trace(c, "ping-send-enter", refuse.msg_ping(), ping.len)
     transport.send(mut c, ping)?
     transport.rekey_trace(c, "ping-send-return", refuse.msg_ping(), ping.len)
-    var back = transport.next(mut c)?
-    while transport.kind(back) == refuse.msg_global_request() {
-        // The pinned sshd announces its host keys after a login
-        // (`hostkeys-00@openssh.com`, `PROTOCOL` §2.5); declined.
-        var r = wire.reader(back[1..back.len])
-        let name = wire.read_utf8(mut r) else ""
-        let want = wire.read_bool(mut r) else false
-        if c.opts.verbose > 0 {
-            eprint("debug1: global request {name} (want reply {want}): declined")
+    // A PING sent while the server's KEXINIT is already on its way crosses a
+    // re-exchange the server started, and the pinned sshd was seen never to
+    // answer one (burrow#18). So each re-exchange the server completes while
+    // a PING is outstanding is followed by a new PING with its own data, sent
+    // after NEWKEYS (RFC 4253 §7.1, §9). A PONG carries its PING's data
+    // (`PROTOCOL` §1.9): the first PONG matching any PING sent ends the wait,
+    // and a later one is never read.
+    var outstanding = List[str]()
+    (mut outstanding).push(wire.hex(ping[1..ping.len]))
+    var seen = c.by_server
+    loop {
+        let back = transport.step(mut c)?
+        if back.len == 0 {
+            if c.by_server > seen {
+                seen = c.by_server
+                var again = List[byte]()
+                wire.put_u8(mut again, refuse.msg_ping())
+                wire.put_text(mut again, "burrow traffic {total} after re-exchange {seen}")
+                transport.rekey_trace(c, "ping-send-enter", refuse.msg_ping(), again.len)
+                transport.send(mut c, again)?
+                transport.rekey_trace(c, "ping-send-return", refuse.msg_ping(), again.len)
+                (mut outstanding).push(wire.hex(again[1..again.len]))
+            }
+            continue
         }
-        if want {
-            var no = List[byte]()
-            wire.put_u8(mut no, refuse.msg_request_failure())
-            transport.send(mut c, no)?
+        let t = transport.kind(back)
+        if t == refuse.msg_global_request() {
+            // The pinned sshd announces its host keys after a login
+            // (`hostkeys-00@openssh.com`, `PROTOCOL` §2.5); declined.
+            var r = wire.reader(back[1..back.len])
+            let name = wire.read_utf8(mut r) else ""
+            let want = wire.read_bool(mut r) else false
+            if c.opts.verbose > 0 {
+                eprint("debug1: global request {name} (want reply {want}): declined")
+            }
+            if want {
+                var no = List[byte]()
+                wire.put_u8(mut no, refuse.msg_request_failure())
+                transport.send(mut c, no)?
+            }
+            continue
         }
-        back = transport.next(mut c)?
-    }
-    if transport.kind(back) != refuse.msg_pong() ||
-        wire.hex(back[1..back.len]) != wire.hex(ping[1..ping.len]) {
-        transport.note(mut c, "message {transport.kind(back)} in answer to PING")
+        if t == refuse.msg_pong() {
+            let got = wire.hex(back[1..back.len])
+            var matched = false
+            for o in outstanding {
+                if o == got {
+                    matched = true
+                }
+            }
+            if matched {
+                break
+            }
+        }
+        transport.note(mut c, "message {t} in answer to PING")
         return message_unexpected
     }
     eprint(
