@@ -1,0 +1,108 @@
+//! member: false
+
+// A client's eow@openssh.com (OpenSSH PROTOCOL §2.1) says the client's own
+// output is closed: it asks burrowd to stop sending, and says nothing about
+// the client's data. So the request does not close the command's input, and
+// the data after it is the command's input, on a pty as without one.
+use schannel
+use ttymodes
+use wire
+
+fn step(mut ch: schannel.Chan, p: List[byte]) -> schannel.Step {
+    schannel.on(mut ch, p) else |e| {
+        return schannel.Step {
+            replies: List[List[byte]](),
+            input: List[byte](),
+            start: false,
+            want_reply: false,
+            close_input: false,
+            pty: false,
+            resize: false,
+            info: "refused {e}",
+        }
+    }
+}
+
+fn open() -> List[byte] {
+    var p = List[byte]()
+    wire.put_u8(mut p, 90)
+    wire.put_text(mut p, "session")
+    wire.put_u32(mut p, 0)
+    wire.put_u32(mut p, 65536)
+    wire.put_u32(mut p, 16384)
+    p
+}
+
+fn request(kind: str, want: bool) -> List[byte] {
+    var p = List[byte]()
+    wire.put_u8(mut p, 98)
+    wire.put_u32(mut p, 0)
+    wire.put_text(mut p, kind)
+    wire.put_bool(mut p, want)
+    p
+}
+
+fn pty_req() -> List[byte] {
+    var p = request("pty-req", true)
+    wire.put_string(mut p, wire.bytes_of("xterm"))
+    wire.put_u32(mut p, 80)
+    wire.put_u32(mut p, 24)
+    wire.put_u32(mut p, 640)
+    wire.put_u32(mut p, 480)
+    var pairs = List[int]()
+    (mut pairs).push(53)
+    (mut pairs).push(1)
+    wire.put_string(mut p, ttymodes.encode(pairs))
+    p
+}
+
+fn data(n: int) -> List[byte] {
+    var p = List[byte]()
+    wire.put_u8(mut p, 94)
+    wire.put_u32(mut p, 0)
+    var d = List[byte]()
+    var i = 0
+    while i < n {
+        (mut d).push((i % 251) as byte)
+        i += 1
+    }
+    wire.put_string(mut p, d)
+    p
+}
+
+// The request, then 1000 bytes: no reply, the input left open, every byte
+// the command's input, in order.
+fn eow_then_data(mut ch: schannel.Chan) -> bool {
+    let e = step(mut ch, request("eow@openssh.com", false))
+    let d = step(mut ch, data(1000))
+    var same = d.input.len == 1000
+    var i = 0
+    while same && i < 1000 {
+        same = d.input[i] as int == i % 251
+        i += 1
+    }
+    e.replies.len == 0 && !e.close_input && d.replies.len == 0 && same
+}
+
+fn main() {
+    // A pty granted, the shell started on it.
+    var tt = schannel.new()
+    let _ = step(mut tt, open())
+    schannel.allow_pty(mut tt)
+    let pr = step(mut tt, pty_req())
+    assert(pr.pty)
+    schannel.grant_pty(mut tt)
+    let sh = step(mut tt, request("shell", true))
+    assert(sh.start && tt.pty)
+    let _ = schannel.start_msg(mut tt)
+    assert(eow_then_data(mut tt))
+    // No pty, a command started.
+    var ch = schannel.new()
+    let _ = step(mut ch, open())
+    var ex = request("exec", true)
+    wire.put_text(mut ex, "cat")
+    let st = step(mut ch, ex)
+    assert(st.start && !ch.pty)
+    let _ = schannel.start_msg(mut ch)
+    assert(eow_then_data(mut ch))
+}
