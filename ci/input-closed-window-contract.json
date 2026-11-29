@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "baseline": "6b40a4abbce378b168b0016d2738ea7556648985",
+  "scope": "burrowd keeps giving back window for input it drops after the command closed its input while the command lives on, so an honest client does not stall",
+  "sources": {
+    "rfc4254": "https://www.rfc-editor.org/rfc/rfc4254.txt sections 5.2 and 5.3; sha256 bfc727e9350067eaa49edeecc3d32f1e3518dd57cf3c36ceed02177156c5703f"
+  },
+  "basis": [
+    "RFC 4254 5.2: the window is how many bytes the other party can send before it must wait for an adjustment. An honest sender stops at an empty window, so a receiver that never widens it stalls that sender.",
+    "RFC 4254 5.3: CHANNEL_EOF says only that its sender will send no more; the channel stays open and data may still flow the other way. No message tells the peer that its data will not be read.",
+    "RFC 4254 5.3: CHANNEL_CLOSE ends the channel both ways, and it is RECOMMENDED that data sent before it be delivered. burrowd cannot close while the command lives, since the command's output and exit status are still to come.",
+    "So the window is burrowd's only lever over a client whose data the command will not read. Withholding it stalls the client, and protects nothing once burrowd keeps none of that data."
+  ],
+  "today": "src/ssession turn_once sends a WINDOW_ADJUST only from its write path. When a write to the command's input fails, the input held is dropped and given back by the half-window rule. After that, the branch for a closed input counts later input as consumed but never sends an adjustment. An honest client sending more than one more window stalls until the command exits.",
+  "rule": "After the command's input has closed, burrowd drops each packet of input as it arrives. It gives the window back by the same rule as for input the command reads: once what it has disposed of reaches half the window. That rule never lets the client have more than burrowd's 2 MiB outstanding. burrowd holds none of that input, so its memory stays at one packet. There is no cap on the total: a cap would bring back the stall, and discarding costs burrowd no more than delivering input to a command that reads and throws it away. The channel still ends as it does today: EOF when the output ends, exit-status, CLOSE. Nothing changes after the client's own EOF or CLOSE, when no adjustment is sent.",
+  "row": "tools/check-server-hostile row hostile-input-closed-no-stall. The command is `exec 0<&-; sleep 8; echo alive`: it closes its input at once and lives on. The client keeps to burrowd's window strictly. It seals three windows of data (6 MiB in 32 KiB packets) before the exec request, so this pure-Python client's speed does not matter. It sends only what the window allows. Whenever the window is empty it waits up to 3 s for a WINDOW_ADJUST; if none comes while the command still lives, that is a stall and the row fails by name. Once all three windows are sent, it sends EOF. The row passes only if every byte was sent with no stall, the command's output (`alive`) and exit status 0 arrive, the channel ends with CLOSE, and burrowd logs no window_exceeded.",
+  "red_first": "The row is committed before the repair and seen red on both tiers on the two-processor host. It must fail as a stall: with no adjustment after the drop, at most 2 MiB plus one give-back can be sent.",
+  "repair": "In src/ssession turn_once's closed-input branch, after counting the dropped input, send the WINDOW_ADJUST that schannel.adjust_msg gives, exactly as the write path does. Correct src/schannel's module note on windows to say the window is given back for input the command read or burrowd dropped once the command closed its input.",
+  "plant": "Removing that one adjustment from the closed-input branch turns the row red again.",
+  "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. The row red first on both tiers; then 5 times per tier green at the exact head; the plant once per tier; then the whole check-server-hostile and check-server suites and the unit rows on both tiers at the exact head. No retries.",
+  "unchanged": "No pin, oracle, image or workflow change. The window's size, the half-window rule and every refusal stay as they are."
+}
