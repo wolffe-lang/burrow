@@ -584,10 +584,23 @@ fn turn_once(
         fs.close(take w) else {}
         pr.in_open = false
     }
+    // PROTOCOL §2.1: after the client's eow@openssh.com (its own output is
+    // closed) nothing more is sent. burrowd's read end of the command's
+    // stdout is closed, so the command's next write there fails as on a
+    // closed pipe; its stderr is read to its end and dropped, whatever the
+    // client's window, so errors do not stop it. A pty takes the request and
+    // ignores it (bw06).
+    let quiet = ch.eow && !pr.pty
+    if quiet && flow.started && !pr.out_eof {
+        var so = copy pr.stdout
+        fs.close(take so) else {}
+        pr.out_eof = true
+        moved = true
+    }
     // The command's output, within the client's window.
     let room = schannel.room(ch)
     var out_moved = false
-    if flow.started && room > 0 {
+    if flow.started && (room > 0 || quiet) {
         let outs = outputs(pr)
         if outs.len > 0 {
             let w = signal.wait_fds(outs, signal.child(), 0) else { return io }
@@ -595,7 +608,7 @@ fn turn_once(
                 let is_out = !pr.out_eof && w.ready == 0
                 var f = if is_out then copy pr.stdout else copy pr.stderr
                 var eof = false
-                let got = fs.read_chunk(mut f, room) else {
+                let got = fs.read_chunk(mut f, if quiet then 32768 else room) else {
                     eof = true
                     List[byte]()
                 }
@@ -611,7 +624,7 @@ fn turn_once(
                         pr.in_open = false
                         pr.pty_open = false
                     }
-                } else {
+                } else if !quiet {
                     transport.write(mut c, schannel.data_msg(mut ch, if is_out then 0 else 1, got))?
                 }
                 moved = true
