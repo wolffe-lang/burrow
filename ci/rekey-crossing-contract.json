@@ -38,5 +38,21 @@
   },
   "falsifier": "A forced run that passes its witness and receives the PONG falsifies the prediction. It is kept and reported, never retried.",
   "classification": "A witness failure is a harness failure, never a red. A control failure is kept and reported, never retried.",
-  "interpretation": "The forcing shows one controlled schedule. On its own it does not explain why the untraced release build reached that schedule more often."
+  "interpretation": "The forcing shows one controlled schedule. On its own it does not explain why the untraced release build reached that schedule more often.",
+  "amendments": [
+    {
+      "before": "any take of the re-ping repair",
+      "witness": "early",
+      "frozen": "The server-started rekey-enter comes before ping-send-enter, and the forced witness rejects the run.",
+      "missed": "It looked only at the first re-exchange the server started. A later one can cross the PING with no hold at all. At 427e35c three of the four controls did so (native early, release pass, release early). The frozen witness took them as controls of the uncrossed path, and the tool also never asserted that the forced witness rejected the early run.",
+      "corrected": "In every mode, each PING send is listed as crossed when the client's next trace event is a server-started rekey-enter at the same tx_next. The crossing is confirmed when the server resets its read sequence at the end of that exchange to that PING's tx_next plus three. A crossing the server log does not confirm is a harness failure. early: the server's first rekey-enter comes before the first ping-send-enter, and the forced witness rejects the run. A control whose PING crossed is reported as a natural crossing and judged as a crossing sample. The verdict stays the row's own: the PONG must come back."
+    },
+    {
+      "before": "any take of the re-ping repair",
+      "witness": "forced",
+      "frozen": "The tool required exactly one PING send; the contract text does not say so.",
+      "missed": "The repair sends a further PING after the crossed exchange, which the old count would refuse even when the crossing happened exactly as frozen.",
+      "corrected": "The first PING send carries the forced witness exactly as frozen. Further PING sends may follow the crossed exchange."
+    }
+  ]
 }
