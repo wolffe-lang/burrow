@@ -41,5 +41,14 @@
     "Removing the eow test from src/session's want_in turns hostile-eow-stops-input red (data after the FAILURE)."
   ],
   "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. hostile-eow-input-delivered red first on both tiers; hostile-eow-stops-input green at the baseline on both tiers. Then both rows 5 times per tier green at the exact head; each plant once per tier; then the whole check-server-hostile, check-hostile and check-server suites and check-test at the exact head, the suites on both tiers. No retries.",
-  "unchanged": "No pin, oracle, image or workflow change. burrowd does not send eow@openssh.com (that is a separate decision). The window rules, the client's EOF and every refusal stay as they are. notes/ are left as they are."
+  "unchanged": "No pin, oracle, image or workflow change. burrowd does not send eow@openssh.com (that is a separate decision). The window rules, the client's EOF and every refusal stay as they are. notes/ are left as they are.",
+  "amendments": [
+    {
+      "before": "any take",
+      "witness": "rows and plants",
+      "frozen": "No row for the pty change: data after a client's eow@openssh.com on a pty, dropped today, is delivered.",
+      "added": "A unit row where src/schannel decides it: src/schannel_eow_test.lu. On a session channel with a pty granted and the shell started, and on one with no pty and a command started, a client's eow@openssh.com wanting no reply gives no reply and does not close the input (Step.close_input false), and the next CHANNEL_DATA comes out as the command's input (Step.input, every byte). It is committed before the repair and seen red there on the checked machine, native and lupin, as check-test runs it (check-test has no release tier). It is taken 5 times at the exact head.",
+      "plant": "A fourth plant: putting back the test that sends data after the request nowhere (the data branch's `!ch.eow`) turns src/schannel_eow_test.lu red, and hostile-eow-input-delivered red (exit status 3). Plant 1 also turns src/schannel_eow_test.lu red (Step.close_input true)."
+    }
+  ]
 }
