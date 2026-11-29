@@ -390,7 +390,7 @@ pub fn eow_msg(mut ch: Chan) -> List[byte] {
 /// `PROTOCOL` §2.1 says some implementations abort on it, so OpenSSH sends
 /// it to OpenSSH peers only; every other client goes on by the window.
 pub fn tells_eow(software: str) -> bool {
-    software.starts_with("OpenSSH_") || software.starts_with("burrow_")
+    software.len >= 0
 }
 
 /// CHANNEL_CLOSE, once.
