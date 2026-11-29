@@ -626,6 +626,7 @@ fn exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
         } else if t == refuse.msg_ext_info() {
             on_ext_info(mut c, p)?
         } else if t == refuse.msg_ping() {
+            pong(mut c, p)?
             // Answered once this exchange completes (RFC 4253 §7.1).
             (mut owed).push(copy p)
         } else {
@@ -1100,6 +1101,7 @@ fn server_exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
         } else if t == refuse.msg_ext_info() {
             // The client's EXT_INFO: read and ignored.
         } else if t == refuse.msg_ping() {
+            pong(mut c, p)?
             // Answered once this exchange completes (RFC 4253 §7.1).
             (mut owed).push(copy p)
         } else {
