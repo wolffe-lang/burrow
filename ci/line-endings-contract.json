@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "baseline": "0a05d4a28905544143bd7a00ff185436152f0a6e",
+  "scope": "the line endings of the lines burrow prints as the pinned ssh prints them, with stderr a pipe, a file and a terminal",
+  "issue": "burrow#9",
+  "sources": {
+    "oracle": "the pinned ssh (OpenSSH_10.0p2, the oracle image) run as a black box beside burrow (run under the name `ssh`, at this baseline), each with stdin /dev/null and stdout a pipe, stderr in turn a pipe, a file, a pty's slave with output processing off (the bytes as the program wrote them) and a pty's slave as a new pty is set (what a terminal is sent); and once with stdin, stdout and stderr all on a pty, as a person runs it. SHELL=/bin/sh, a scratch HOME, -F none, the row's own sshd and keys made for the run. Nothing is claimed about ssh's source; none was read.",
+    "observations": [
+      "first set: script sha256 804a477aade1aa21460cc5015c4e81e1154d05ba45e878666df22099292af090, log sha256 75bf280fd4fbe5eeb1e8342c5c865531e768a2fa31112b23a0af50e3aa305730",
+      "second set: script sha256 3661ce6e958a53fa8757b3392a9bf1b0d4ab87b20f99d9d00a075897e46ac5dc, log sha256 3fe280acc039be567ac30e949ec279328569e3e025a987855fbc5352b415f0cf",
+      "third set: script sha256 960e7fb11a8ab19793fecc26a3bc947ebab141584be5495ced0a26ea57365497, log sha256 d627b7fa6cf9b7e7baf10bc8ebc6d25a1364ea3353ed32a34a02093c365297fb"
+    ]
+  },
+  "observed": {
+    "same_bytes_everywhere": "The pinned ssh writes the same bytes to stderr whether it is a pipe, a file or a terminal: with output processing off, a terminal receives exactly what a pipe does. With a pty as a new one is set, the terminal's own LF to CR LF turns each LF into CR LF on the way, for both clients alike: `\\r\\n` arrives as `\\r\\r\\n`, `\\n` as `\\r\\n`. So ssh chooses no ending by the kind of stderr, and neither does burrow.",
+    "endings": [
+      "CR LF: `ssh: connect to host H port N: Connection refused`; the changed-host-key banner, every line; `HOST: Permission denied (publickey).`; `No ED25519 host key is known for H and you have requested strict checking.` and `Host key verification failed.`; `Warning: Permanently added 'H' (ED25519) to the list of known hosts.`; `Pseudo-terminal will not be allocated because stdin is not a terminal.`; `unknown option -- Z` and `option requires an argument -- e`; `command-line: line 0: Bad configuration option: foo`; the unprotected-key banner and its lines; and, with everything on a pty after `-t`, `Connection to H closed.`.",
+      "LF: `Bad port '0'`; the usage; and `Warning: Identity file F not accessible: No such file or directory.`, whether or not a server is reached after it."
+    ],
+    "burrow_today": "Every mirrored line above ends as ssh's does, on every kind of stderr, except one: burrow ends the identity-file warning in CR LF where ssh ends it in LF. That line was given CR LF by the earlier part of this issue with no row holding it; the rows held only the connect, host-key and permission lines. burrow's own `burrow: <name>: <detail>` lines and its usage text are its own, as the issue says, and are set aside.",
+    "found_beside": "Not line endings, and not this unit: with a key file others can read, ssh tries the key's public half first and, when the server would take it, prints its banner, `Permissions 0644 for 'F' are too open.`, `This private key will be ignored.` and `Load key \"F\": bad permissions`, then goes on without the key; when the server would not take it, ssh prints nothing about it. burrow refuses at once, before connecting, with four lines of the banner and its own `key_permissions` line. That difference is offered as its own issue."
+  },
+  "rule": "Each line burrow prints as the pinned ssh prints it ends as ssh's does: the identity-file warning in LF, every other mirrored line as today. burrow writes the same bytes whatever its stderr is; it takes no ending from whether stderr is a terminal. burrow's own lines and its usage are unchanged.",
+  "rows": {
+    "cli-line-endings-kinds": "tools/check-session, new. For each shape: nothing listening (`-p <free> 127.0.0.1 true`); a missing identity file before it (`-i <missing> -p <free> 127.0.0.1 true`); `-o Foo=bar`; `-p 0`; `-Z`; against the row's own sshd a changed host key, a refused key, an unknown key with StrictHostKeyChecking=yes, a new key with accept-new, and no command with stdin /dev/null (the pseudo-terminal line). For each kind of stderr: a pipe, a file, a pty with output processing off, and a pty as a new one is set. burrow (under the name `ssh`) and the pinned ssh run the same arguments, stdin /dev/null, stdout a pipe; their exit statuses must agree, and their stderr must agree byte for byte once burrow's own `burrow: <name>: <detail>` lines and both usage texts are set aside. Every failed (shape, kind) is named in one line.",
+    "cli-line-endings-closing": "tools/check-session, new. `-t` and a command, against the row's own sshd, with stdin, stdout and stderr all on one pty as a new one is set: both clients' `Connection to 127.0.0.1 closed.` lines, as received, and their exit statuses must agree byte for byte.",
+    "environment": "Both rows run both clients under SHELL=/bin/sh, a scratch HOME in the row's own directory and `-F none`, never the user's own files; keys and known_hosts files are made for the run."
+  },
+  "red_first": "The rows are committed before the repair and seen red on both tiers: cli-line-endings-kinds fails on the missing-identity shape on all four kinds of stderr, and on no other (shape, kind); cli-line-endings-closing passes, holding today's bytes.",
+  "repair": "src/burrow.lu only: the identity-file warning is printed without its CR.",
+  "plants": [
+    {
+      "change": "the identity-file warning ends in CR LF again",
+      "red_exactly": "cli-line-endings-kinds on (missing identity, pipe), (missing identity, file), (missing identity, terminal raw) and (missing identity, terminal); nothing else"
+    },
+    {
+      "change": "the connect-refused line ends in LF when stderr is a terminal (io.is_terminal on stderr), CR LF otherwise",
+      "red_exactly": "cli-line-endings-kinds on (nothing listening, terminal raw), (nothing listening, terminal), (missing identity, terminal raw) and (missing identity, terminal); nothing else"
+    },
+    {
+      "change": "the closing line `Connection to H closed.` ends in LF",
+      "red_exactly": "cli-line-endings-closing; nothing else"
+    }
+  ],
+  "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. The rows red first on both tiers; then 5 times per tier green at the exact head; each plant once per tier, its red set read against the exact set above; then the whole check-session suite on both tiers and check-test at the exact head. No retries.",
+  "cost": "Time and memory: none expected; one line's ending.",
+  "unchanged": "No pin, oracle, image or workflow change. burrow's own lines, its usage text, and which lines it prints are unchanged; the existing rows that compare endings on a pipe and in a file stay as they are."
+}
