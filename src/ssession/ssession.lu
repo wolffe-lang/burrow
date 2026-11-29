@@ -566,8 +566,17 @@ fn turn_once(
             moved = true
         }
     } else if !pr.in_open && pending.len > 0 {
+        // The command closed its input but lives on: what arrives is dropped
+        // and given back like what it reads, so an honest client never stalls
+        // at an empty window it has no other word to stop for (RFC 4254 §5.2,
+        // §5.3). Nothing is kept, so the window stays the bound.
         schannel.consumed(mut ch, pending.len)
         (mut pending).reset()
+        let adj = schannel.adjust_msg(mut ch)
+        if adj.len > 0 {
+            transport.write(mut c, adj)?
+        }
+        moved = true
     }
     // A pty cannot be half-closed: the client's EOF leaves it open (bw06).
     if pr.in_open && flow.close_in && pending.len == 0 && !pr.pty {
