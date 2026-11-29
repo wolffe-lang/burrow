@@ -556,6 +556,19 @@ fn turn_once(
                 pending.len
             },
         }
+        // PROTOCOL §2.1: the channel's local output (the command's input)
+        // is closed, so a client that understands it is told once with
+        // eow@openssh.com; any other client goes on by the window. Never on
+        // a pty: its write fails only when the terminal is gone (bw06).
+        if !pr.in_open &&
+            !pr.pty &&
+            !ch.sent_eow &&
+            !ch.got_eof &&
+            !ch.got_close &&
+            !ch.sent_close &&
+            schannel.tells_eow(transport.peer_software(c)) {
+            transport.write(mut c, schannel.eow_msg(mut ch))?
+        }
         if n > 0 {
             pipe.drop_front(mut pending, n)
             schannel.consumed(mut ch, n)
