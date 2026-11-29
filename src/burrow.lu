@@ -95,13 +95,6 @@ fn traffic(mut c: transport.Conn, total: int) -> () ! refuse.Refusal {
         if back.len == 0 {
             if c.by_server > seen {
                 seen = c.by_server
-                var again = List[byte]()
-                wire.put_u8(mut again, refuse.msg_ping())
-                wire.put_text(mut again, "burrow traffic {total} after re-exchange {seen}")
-                transport.rekey_trace(c, "ping-send-enter", refuse.msg_ping(), again.len)
-                transport.send(mut c, again)?
-                transport.rekey_trace(c, "ping-send-return", refuse.msg_ping(), again.len)
-                (mut outstanding).push(wire.hex(again[1..again.len]))
             }
             continue
         }
