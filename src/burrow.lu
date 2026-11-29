@@ -161,7 +161,6 @@ struct Ids {
 
 fn identities(s: config.Settings, explicit: bool) -> Ids {
     var ids = Ids { list: List[auth.Identity](), refused: "" }
-    var seen = List[str]()
     for path in s.identities {
         if !fs.exists(path) {
             if explicit {
@@ -170,16 +169,6 @@ fn identities(s: config.Settings, explicit: bool) -> Ids {
             }
             continue
         }
-        var again = false
-        for p in seen {
-            if p == path {
-                again = true
-            }
-        }
-        if again {
-            continue
-        }
-        (mut seen).push(path)
         let open = keyfile.open_mode(path)
         if open >= 0 {
             let half = keyfile.Key {
