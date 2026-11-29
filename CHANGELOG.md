@@ -49,6 +49,12 @@
   ends option reading for good. A missing argument or an unknown option after
   the destination is refused as one before it. Until now every word after the
   destination was the command, so `burrow host -e` connected and ran `-e`.
+- The identity-file warning, `Warning: Identity file F not accessible: No
+  such file or directory.`, ends in LF, as the pinned `ssh`'s does; it had
+  been given CR LF with the other mirrored lines (burrow#9). The pinned `ssh`
+  writes the same bytes to stderr whether it is a pipe, a file or a terminal,
+  and so does burrow: rows now hold every mirrored line's ending on a
+  terminal too, and the `Connection to HOST closed.` line after `-t`.
 
 ### Changed behaviour
 
