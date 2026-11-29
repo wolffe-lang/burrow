@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "status": "superseded by ci/rekey-crossing-contract.json before any forcing code for this design was committed; the replacement forces the same schedule with the unmodified client",
   "baseline": "8210e772e48274dac0f98873a90ef74731ef6fff",
   "scope": "test-only deterministic overlap; no production repair",
   "sources": [
