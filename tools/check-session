@@ -1088,6 +1088,151 @@ def cli_line_endings_file():
     return ", ".join(notes) + ", byte for byte"
 
 
+# burrow#9 on every kind of stderr (ci/line-endings-contract.json): the pinned ssh writes the same bytes whether stderr
+# is a pipe, a file or a terminal, so burrow must too. A terminal is a pty's slave, once with output processing off
+# (the bytes as written) and once as a new pty is set (what a terminal receives, its own LF to CR LF included).
+STDERR_KINDS = ("pipe", "file", "terminal-raw", "terminal")
+
+
+def stderr_of_kind(d, argv, kind, env, timeout=60):
+    """(exit, stderr bytes as received) with stdin /dev/null, stdout a pipe and stderr of `kind`."""
+    if kind == "pipe":
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                           timeout=timeout)
+        return p.returncode, p.stderr
+    if kind == "file":
+        f = d / "kind.stderr"
+        with open(f, "wb") as out:
+            p = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=out, env=env,
+                               timeout=timeout)
+        return p.returncode, f.read_bytes()
+    master, slave = pty.openpty()
+    if kind == "terminal-raw":
+        a = termios.tcgetattr(slave)
+        a[1] &= ~termios.OPOST
+        termios.tcsetattr(slave, termios.TCSANOW, a)
+    p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=slave, env=env)
+    os.close(slave)
+    got = b""
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    data = b""
+                if data:
+                    got += data
+                    continue
+                if p.poll() is not None:
+                    break
+            elif p.poll() is not None:
+                break
+        else:
+            p.kill()
+            p.wait()
+            raise Fail(f"{argv[0]} did not finish within {timeout}s, stderr a terminal; stderr {tail(got)}")
+        p.wait(timeout=10)
+    finally:
+        os.close(master)
+    return p.returncode, got
+
+
+def mirrored_only(err):
+    """stderr with burrow's own `burrow: <name>: <detail>` lines and either client's usage text set aside, every
+    other line kept with its ending as received."""
+    out, in_usage = [], False
+    for line in err.splitlines(keepends=True):
+        if line.startswith(b"usage: "):
+            in_usage = True
+            continue
+        if in_usage and line.startswith(b" "):
+            continue
+        in_usage = False
+        if re.match(rb"burrow: [a-z_]+: ", line):
+            continue
+        out.append(line)
+    return b"".join(out)
+
+
+@row
+def cli_line_endings_kinds():
+    """Each line burrow prints as the pinned ssh prints it ends as ssh's does on every kind of stderr: a pipe, a
+    file, a terminal with output processing off and a terminal as a new pty is set. burrow runs as `ssh`; both
+    clients run the same arguments under SHELL=/bin/sh, a scratch HOME and `-F none`, stdin /dev/null; exit status
+    and stderr must agree byte for byte once burrow's own lines and both usage texts are set aside."""
+    d = run_dir("cli-line-endings-kinds")
+    env = envfor(d, {"SHELL": "/bin/sh"})
+    pre = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes"]
+    clients = (("burrow", [str(as_ssh(d))] + pre), ("ssh", [SSH] + pre))
+    free = str(oraclelib.free_port())
+    other = d / "id_other"
+    keypair(other)
+    wrong, out = [], []
+
+    def compare_all(shape, args, before=None):
+        for kind in STDERR_KINDS:
+            got = {}
+            for who, argv in clients:
+                if before:
+                    before()
+                rc, err = stderr_of_kind(d, argv + args, kind, env)
+                got[who] = (rc, mirrored_only(err), err)
+            out.append(f"{shape} [{kind}]: ssh exit {got['ssh'][0]} {got['ssh'][2]!r}; "
+                       f"burrow exit {got['burrow'][0]} {got['burrow'][2]!r}")
+            compare(d, "\n".join(out) + "\n")
+            if got["burrow"][:2] != got["ssh"][:2]:
+                wrong.append(f"({shape}, {kind}): burrow exit {got['burrow'][0]} {got['burrow'][1]!r}, "
+                             f"ssh exit {got['ssh'][0]} {got['ssh'][1]!r}")
+
+    compare_all("nothing listening", ["-p", free, "127.0.0.1", "true"])
+    compare_all("missing identity", ["-i", str(d / "missing"), "-p", free, "127.0.0.1", "true"])
+    compare_all("bad option", ["-o", "Foo=bar", "127.0.0.1", "true"])
+    compare_all("bad port", ["-p", "0", "127.0.0.1", "true"])
+    compare_all("unknown flag", ["-Z", "127.0.0.1", "true"])
+    with Server(d) as s:
+        kh = known(d, s)
+        changed = d / "known_hosts_changed"
+        changed.write_text(other_line_named(d, s, "id_host_other"))
+        empty = d / "known_hosts_empty"
+        empty.write_text("")
+        fresh = d / "known_hosts_fresh"
+        compare_all("changed host key", common(s, changed, d / "id_user") + ["-o", PAGE_DEFAULT, "127.0.0.1", "true"])
+        compare_all("refused key", common(s, kh, other) + ["127.0.0.1", "true"])
+        compare_all("unknown key, strict", common(s, empty, d / "id_user")
+                    + ["-o", "StrictHostKeyChecking=yes", "127.0.0.1", "true"])
+        compare_all("new key, accept-new", common(s, fresh, d / "id_user")
+                    + ["-o", "StrictHostKeyChecking=accept-new", "127.0.0.1", "true"],
+                    before=lambda: fresh.write_text(""))
+        compare_all("no command", common(s, kh, d / "id_user") + ["127.0.0.1"])
+    check(not wrong, "; ".join(wrong))
+    return f"10 shapes on {len(STDERR_KINDS)} kinds of stderr, the mirrored lines byte for byte"
+
+
+@row
+def cli_line_endings_closing():
+    """`Connection to HOST closed.` after `-t`, with stdin, stdout and stderr all on one pty as a new one is set, as
+    a person runs it: both clients' closing line, as received, and their exit statuses agree byte for byte."""
+    d = run_dir("cli-line-endings-closing")
+    env = envfor(d, {"TERM": "xterm", "SHELL": "/bin/sh"})
+    got = {}
+    with session_server(d) as s:
+        kh = known(d, s)
+        args = ["-t"] + common(s, kh, d / "id_user") + ["127.0.0.1", "true"]
+        for who, argv in (("burrow", [str(as_ssh(d)), "-F", "none", "-o", "BatchMode=yes"]),
+                          ("ssh", [SSH, "-F", "none", "-o", "BatchMode=yes"])):
+            rc, t, _, _ = term_client(argv + args, env)
+            k = t.find(b"Connection to 127.0.0.1 closed.")
+            line = t[k:t.find(b"\n", k) + 1] if k >= 0 else b""
+            got[who] = (rc, line, t)
+    compare(d, f"burrow exit {got['burrow'][0]} {got['burrow'][2]!r}\nssh exit {got['ssh'][0]} {got['ssh'][2]!r}\n")
+    check(got["ssh"][1] != b"", f"harness: the pinned ssh printed no closing line: {tail(got['ssh'][2])}")
+    check(got["burrow"][:2] == got["ssh"][:2], f"burrow exit {got['burrow'][0]} {got['burrow'][1]!r}, "
+                                               f"ssh exit {got['ssh'][0]} {got['ssh'][1]!r}")
+    return f"exit {got['ssh'][0]}, {got['ssh'][1]!r}, alike"
+
+
 # burrow#9: each command-line and config-file line burrow mirrors from the pinned ssh, found by a piece of its text
 # as the pinned ssh prints it (measured: getopt's two lines and every keyword line end in CR LF, `-p`'s `Bad port`
 # and the usage in LF, alike on a pipe and in a file), held byte for byte with its ending, stderr a pipe.
