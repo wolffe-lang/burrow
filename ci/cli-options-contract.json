@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "baseline": "18fa8cdeab5698f3880c48f25f045f5175742710",
+  "scope": "burrow reads its options after the destination, as the pinned ssh does, and gives a repeated option the value the pinned ssh gives it, wherever on the command line the copies stand",
+  "issue": "burrow#38",
+  "sources": {
+    "oracle": "the pinned ssh (OpenSSH_10.0p2, OpenSSL 3.0.13, the oracle image) run as a black box with `-F none -G`, which prints the configuration it would use and connects to nothing. Nothing is claimed about its source; no source of it was read.",
+    "observations": [
+      "first set: script sha256 14cd56d052e835427a9644c7e3b267b9f829a6160c7b30897596d8d8b82f226e, log sha256 fa9ce46baecb6179f29d18a4fc0765642f74cc22a5539f5d96273d5a09808ca4",
+      "second set: script sha256 60c37a2fbf4a23d6191bde7420ee514f07a29cabed05e8ad8c1663d01159b3e1, log sha256 90ee47704ebc607dbe7310eca1602fab9f409042d9efb3fc3c931f60aa79b31b",
+      "third set: script sha256 adebc3b7a6f5349bb567574cd0c5e2aca528816ff86be7cb81613bd3e2e4b9f3, log sha256 2e425159f68a93173b4aeb287dd74f1bcad5fc8b17f7184c9f5c531dbb78befc",
+      "fourth set: script sha256 6c5d6213c066b823402e9985412dc9a053eb7390a6f4b4cccb719ef8240cf935, log sha256 1da20c4aaa8ac7ceb6c26d44dab4ce3cdcb110e0283f1f09d63c409569c75571"
+    ]
+  },
+  "observed": {
+    "after_the_destination": [
+      "Options right after the destination are read: `h -p 2222` port 2222; `h -l bob` user bob; `h -t` requesttty true; `h -tt` force; `h -vT` and `h -Tv` loglevel DEBUG and requesttty false; `h -e %` escapechar %; `h -o Port=2222` port 2222; `h -F <file>` the file is read; `h -i <file>` the identity is added; `h -V` prints the version and exits 0.",
+      "A glued argument is read there too: `h -p2222`, `h -lbob`, `h -e%`, `h -oPort=2222`, and a bundle ending in one, `h -tp2222` (requesttty true, port 2222).",
+      "The first word after the destination that is not an option starts the command, and no word after it is an option: `h cmd -p 2222` port 22; `h -p 2222 127.0.0.2` port 2222 with 127.0.0.2 the command; `h -` with `-` a command word; `h -p2222 -lbob cmd arg -p 3` port 2222, user bob.",
+      "`--` after the destination ends the options: `h -- -p 2222` port 22; `h -p 2222 -- cmd -p 3` port 2222; `h -t -- cmd -p 3` requesttty true, port 22.",
+      "`--` before the destination ends them for good: `-- h -p 2222` port 22.",
+      "An option after the destination that lacks its argument, or is unknown, fails as one before it: `h -e` prints 'option requires an argument -- e' and the usage, exit 255; `h -Z` prints 'unknown option -- Z' and the usage, exit 255."
+    ],
+    "repeated_values": [
+      "Port: the first value given wins, whether by -p, by -o Port= or by an ssh:// URI's port, and on either side of the destination: `-p 1 -p 2 h` 1; `-o Port=1 -o Port=2 h` 1; `h -o Port=1 -o Port=2` 1; `-p 1 -o Port=2 h` 1; `-o Port=1 -p 2 h` 1; `-o Port=1 h -p 2` 1; `-p 1 h -o Port=2` 1; `-p 1 h -p 2` 1; `h -p 2222 -p 3333` 2222; `-p 1 ssh://h:2` 1; `ssh://h:2 -p 1` 2.",
+      "User: the first value given wins, whether by -l, by -o User= or by the destination's user@, at their places on the line: `-l a -l b h` a; `h -l a -l b` a; `-l a h -l b` a; `-l carol bob@h` carol; `bob@h -l carol` bob; `-l carol -o User=dave h` carol; `-o User=dave -l carol h` dave; `-o User=dave bob@h` dave; `bob@h -o User=dave` bob; `ssh://bob@h -l carol` bob; `-l carol ssh://bob@h` carol.",
+      "The escape character and the config file: the last value given wins: `-e % -e ^ h` ^; `h -e % -e ^` ^; `-e ^ h -e %` %; `-F <cfg> -F none h` none; `-F none -F <cfg> h` the file; `-F <cfg> h -F none` none; `-F none h -F <cfg>` the file.",
+      "Identity files add up in command-line order, across the destination: `-i a -i b h` a then b; `-i b -i a h` b then a; `-i a h -i b` a then b; `h -i b -i a` b then a.",
+      "Flags count as before the destination: a second -t is force, each -v raises the log level, -T sets requesttty false."
+    ],
+    "not_measured": "Options of the pinned ssh that burrow does not take, after the destination; burrow refuses them by name wherever they stand. The 'Pseudo-terminal will not be allocated' line -G prints with no command and stdin not a terminal is not part of this."
+  },
+  "today": "src/config parse_args reads options only until the destination; every word after it is the command, so `h -p 2222` runs the command `-p 2222` on port 22, and `h -e` connects instead of refusing. Among repeated values it keeps the last -p and the last -l; it lets -o Port= beat -p in either order; it lets -l beat user@ and -o User= in either order; it lets a destination's user@ beat an earlier -o User=; and it lets an ssh:// port beat an earlier -p. The escape character and the config file (last wins) and identity files (in order) already match.",
+  "rule": {
+    "reading": "burrow reads its options (-T, -t, -v, -V, -e, -F, -i, -l, -o, -p, their bundles and glued arguments, and the options it refuses by name) before the destination and after it alike. After the destination it stops at the first word that is not an option, or at `--`, which it drops; that word and every word after it are the command. A `--` before the destination stops all option reading: the word after it is the destination and every word after that the command. A refusal after the destination (an argument missing, an unknown option, an option burrow does not take, a bad port) is the same, in name, text and exit status, as before it. -V after the destination prints the version and exits 0 as before it.",
+    "precedence": "The port is the first given on the command line by -p, by -o Port= or by an ssh:// destination's port, in command-line order; the user is the first given by -l, by -o User= or by the destination's user@, in command-line order. A config file's values still come after every command-line value, as today. The escape character and the config file are the last given; identity files are taken in command-line order; -t, -v and -T count as today.",
+    "extent": "This widens #38 by the precedence half, because once options are read on both sides of the destination, which copy wins has to be settled for both sides, and the observation shows one order for both. If the precedence half should be its own change, it splits cleanly: the reading half alone keeps today's precedence among copies before the destination and applies it to copies after."
+  },
+  "rows": {
+    "unit": "src/config_test.lu: one case for every observed shape above that uses only options burrow takes, on config.parse_args: the port, the user, requesttty, the escape character, the verbosity, the config file, the identity list in order, the command's words, and the refusals by name and text. Red today wherever the reading or the precedence differs.",
+    "session": [
+      "tools/check-session cli-options-after-destination: against the row's own sshd, burrow and the pinned ssh run the same arguments and must agree on exit status and stdout: (a) `127.0.0.1 -p <port> echo ok -p 1` prints 'ok -p 1'; (b) `127.0.0.1 -p <port> -- echo -p 2` prints '-p 2'; (c) `-p <port> 127.0.0.1 -p 1 echo first` reaches the row's port (the first -p) and prints 'first'; (d) `-p 1 -o Port=<port> 127.0.0.1 true` goes to port 1 and both refuse alike; (e) `<user>@127.0.0.1 -l nobody id -un` logs in as <user>; (f) `-o User=nobody <user>@127.0.0.1 id -un` logs in as nobody. The known-hosts file and the key go before the destination as -o and -i, as in the existing session rows.",
+      "tools/check-session cli-config-lines gains two cases after the destination, byte for byte with their line endings: `127.0.0.1 -e` ('option requires an argument -- e') and `127.0.0.1 -Z` ('unknown option -- Z'), with `-p 1` before the destination so a client that read neither would try to connect; its comment that burrow reads options only before the destination is corrected.",
+      "Every comparison row runs both clients under SHELL=/bin/sh, a scratch HOME under the row's own directory, and `-F none` or the row's own config file, never the user's own; none reads ~/.ssh."
+    ]
+  },
+  "red_first": "The unit cases and the session rows are committed before the repair and seen red on both tiers on the two-processor host where they run burrow: today burrow takes the words after the destination as the command.",
+  "repair": "src/config parse_args only: one loop over the words that reads options until the first non-option after the destination or a `--`, with the port and user taken first-wins in command-line order (by -p, -o Port=, -l, -o User= and the destination itself) and the escape character, config file, identities and flags as today. The module note says so.",
+  "plants": [
+    "Stopping option reading at the destination (today's reading) turns the session row and the after-destination unit cases red.",
+    "Reading options after the command's first word as well turns case (a) and the `h cmd -p 2222` unit case red.",
+    "Ignoring a `--` before the destination (reading options after the destination anyway) turns the `-- h -p 2222` unit case red.",
+    "Keeping the last -p and the last -l (today's precedence) turns case (c) and the repeated-value unit cases red."
+  ],
+  "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. The rows red first on both tiers; then 5 times per tier green at the exact head; each plant once per tier; then the whole check-session suite on both tiers and check-test at the exact head. No retries.",
+  "cost": "Time and memory: none expected. This is argument parsing only, once per run, over the words of the command line; no row measures it and none is added.",
+  "unchanged": "No pin, oracle, image or workflow change. The config file's reading, the options burrow takes and refuses, their refusal names and texts, and the usage text are unchanged."
+}
