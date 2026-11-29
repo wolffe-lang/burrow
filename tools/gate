@@ -27,6 +27,9 @@
 #   unit        every src/*_test.lu: the checked machine, native and lupin
 #   transport   the transport rows against the pinned sshd, native
 #   transport-release   the same rows, release
+#   crossing    tools/check-rekey-crossing.py: its self-test, then a PING forced
+#               across a re-exchange the pinned sshd started, native
+#   crossing-release    the forced PING, release
 #   session     the auth, key, known_hosts, session and CLI rows against the
 #               pinned sshd, ssh and ssh-keygen, native
 #   session-release     the same rows, release
@@ -70,7 +73,7 @@
 #               2x and its wall time reported (a perf step)
 set -u
 cd "$(dirname "$0")/.." || exit 1
-ALL="toolchain oracle planner vectors version public-text fmt build version-printed release-dry unit transport transport-release session session-release hostile hostile-release server server-release server-hostile server-hostile-release server-git den-pin den den-release live-self-test github live static measure measure-server measure-den"
+ALL="toolchain oracle planner vectors version public-text fmt build version-printed release-dry unit transport transport-release crossing crossing-release session session-release hostile hostile-release server server-release server-hostile server-hostile-release server-git den-pin den den-release live-self-test github live static measure measure-server measure-den"
 STEPS=${*:-$ALL}
 
 gauntlet_step() {
@@ -98,6 +101,8 @@ run() {
     unit) tools/in-container tools/check-test ;;
     transport) tools/in-container python3 -I tools/check-transport --bin target/native/burrow ;;
     transport-release) tools/in-container python3 -I tools/check-transport --bin target/release/burrow ;;
+    crossing) tools/in-container sh -c 'python3 -I tools/check-rekey-crossing.py --self-test && python3 -I tools/check-rekey-crossing.py --tier native --mode forced --index 0' ;;
+    crossing-release) tools/in-container python3 -I tools/check-rekey-crossing.py --tier release --mode forced --index 0 ;;
     session) tools/in-container python3 -I tools/check-session --bin target/native/burrow ;;
     session-release) tools/in-container python3 -I tools/check-session --bin target/release/burrow ;;
     session-timing) tools/in-container python3 -I tools/check-session --bin target/native/burrow --timing ;;
