@@ -24,8 +24,16 @@
       "before": "any take",
       "witness": "basis",
       "frozen": "RFC 4254 5.3: no message tells the peer that its data will not be read.",
-      "missed": "OpenSSH's PROTOCOL 2.1 (V_10_0_P2, sha256 62ef4f89e323fc357321cdbd39200c53f5dc95af22080900b603c240a1c41ed2) defines eow@openssh.com for exactly that. An endpoint sends it when the local output of a session channel is closed or fails to write, and the peer SHOULD cease sending data. burrowd already honours it from a client but does not send it.",
+      "missed": "OpenSSH's PROTOCOL 2.1 (V_10_0_P2, sha256 62ef4f89e323fc357321cdbd39200c53f5dc95af22080900b603c240a1c41ed2) defines eow@openssh.com for exactly that. An endpoint sends it when the local output of a session channel is closed or fails to write, and the peer SHOULD cease sending data. burrowd does not send it. (Corrected 2026-11-29: burrowd does not honour it from a client either; it reads it backwards. See ci/eow-receipt-contract.json.)",
       "corrected": "RFC 4254 has no such message; PROTOCOL 2.1 adds one as an extension. It is only a SHOULD for the peer, and the note says OpenSSH sends it only to peers it identifies as OpenSSH by banner. So a client may keep sending regardless, and the window give-back stays necessary for every client. Sending eow@openssh.com from burrowd is a separate possible change, outside this one."
+    }
+  ],
+  "corrections": [
+    {
+      "date": "2026-11-29",
+      "where": "amendments[0].missed",
+      "was": "burrowd already honours it from a client but does not send it.",
+      "now": "burrowd does not send it. It does not honour it from a client either: it takes a client's eow@openssh.com as the end of the command's input, the reverse of PROTOCOL 2.1. ci/eow-receipt-contract.json holds the correction of that behaviour."
     }
   ]
 }
