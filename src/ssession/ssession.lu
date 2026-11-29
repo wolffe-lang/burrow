@@ -590,7 +590,7 @@ fn turn_once(
     // closed pipe; its stderr is read to its end and dropped, whatever the
     // client's window, so errors do not stop it. A pty takes the request and
     // ignores it (bw06).
-    let quiet = ch.eow && !pr.pty
+    let quiet = false
     if quiet && flow.started && !pr.out_eof {
         var so = copy pr.stdout
         fs.close(take so) else {}
