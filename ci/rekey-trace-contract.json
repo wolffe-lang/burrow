@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "environment": "BURROW_REKEY_TRACE",
+  "word": "metadata-v1",
+  "prefix": "rekey-meta v=1",
+  "events": ["ping-send-enter", "ping-send-return", "rekey-enter", "rekey-complete", "pong-receipt"],
+  "metadata_only": true,
+  "receive_timeout_ms": 30000,
+  "outer_timeout_seconds": 120,
+  "max_traced_release_attempts": 60,
+  "stop_on_first_failure": true,
+  "untraced_release_attempts": 14,
+  "untraced_release_failures": 1,
+  "hypothesis": "release read/rekey inlining and PING timing are questions, not assumed causes"
+}
