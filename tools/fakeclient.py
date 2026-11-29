@@ -39,7 +39,10 @@ def public_line(seed, comment="hostile"):
 
 
 class FakeClient:
-    def __init__(self, port, timeout=30):
+    def __init__(self, port, timeout=30, ident=V_C):
+        """`ident` is the identification line this client sends (RFC 4253
+        §4.2), without CR LF; it enters the exchange hash too."""
+        self.ident = ident
         self.s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
         self.w = Wire(self.s)
         self.session_id = None
@@ -59,7 +62,7 @@ class FakeClient:
             pass
 
     def kex(self, strict=True, ext_info=True):
-        self.s.sendall(V_C + b"\r\n")
+        self.s.sendall(self.ident + b"\r\n")
         v_s = self.w.line()
         kexl = ["curve25519-sha256"] + (["ext-info-c"] if ext_info else []) + (["kex-strict-c-v00@openssh.com"] if strict else [])
         i_c = v.kexinit(os.urandom(16), kexl, ["ssh-ed25519"], ["chacha20-poly1305@openssh.com"], ["hmac-sha2-256"], ["none"])
@@ -77,7 +80,7 @@ class FakeClient:
         k_s, q_s, sig = r.string(), r.string(), r.string()
         x = v.x25519(secret, q_s)
         k_mp = v.mpint_unsigned(x)
-        h = hashlib.sha256(string(V_C) + string(v_s) + string(i_c) + string(i_s) + string(k_s)
+        h = hashlib.sha256(string(self.ident) + string(v_s) + string(i_c) + string(i_s) + string(k_s)
                            + string(q_c) + string(q_s) + k_mp).digest()
         self.session_id = h
         self.w.send(bytes([21]))
@@ -113,7 +116,7 @@ class FakeClient:
         r = Reader(reply[1:])
         k_s, q_s = r.string(), r.string()
         k_mp = v.mpint_unsigned(v.x25519(secret, q_s))
-        h = hashlib.sha256(string(V_C) + string(self.v_s) + string(i_c) + string(i_s) + string(k_s)
+        h = hashlib.sha256(string(self.ident) + string(self.v_s) + string(i_c) + string(i_s) + string(k_s)
                            + string(q_c) + string(q_s) + k_mp).digest()
         p = self._recv()
         while p != bytes([21]):
