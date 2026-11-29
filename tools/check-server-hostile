@@ -260,6 +260,63 @@ def hostile_window_overrun():
 
 
 @row
+def hostile_input_dropped_given_back():
+    """Input burrowd holds for a command that then closes its input is
+    dropped and given back by WINDOW_ADJUST, and data within the widened
+    window is no overrun (src/schannel, src/ssession). The command keeps its
+    input open without reading for 3 s, closes it, and runs 3 s more. The
+    client sends burrowd's whole 2 MiB window at once, waits for the give-back,
+    then sends 32 KiB more. The channel ends with exit status 0 and no
+    window_exceeded."""
+    with Server("hostile-input-dropped-given-back") as s:
+        c = logged_in(s)
+        c.open_session()
+        conf = c.recv()
+        check(conf[0] == 91, f"message {conf[0]} instead of the confirmation")
+        exec_req = c.w.encode(bytes([98]) + u32(0) + string(b"exec") + b"\x01"
+                              + string(b"sleep 3; exec 0<&-; sleep 3"))
+        chunk = b"y" * 32768
+        sealed = b"".join(c.w.encode(bytes([94]) + u32(0) + string(chunk)) for _ in range(64))
+        c.s.sendall(exec_req)
+        ok = c.recv()
+        check(ok[0] == 99, f"message {ok[0]} instead of CHANNEL_SUCCESS")
+        c.s.sendall(sealed)
+        c.s.settimeout(10)
+        adjusts, seen = [], []
+        while len(adjusts) < 2:
+            p = c._recv()
+            seen.append(p[0])
+            check(p[0] != 1, f"burrowd disconnected before giving the window back: {disconnect_of([(1, p)])}")
+            if p[0] == 93:
+                r = Reader(p[1:])
+                r.u32()
+                adjusts.append(r.u32())
+        c.data(0, chunk)
+        got, status = [], None
+        c.s.settimeout(15)
+        while True:
+            p = c._recv()
+            got.append(p[0])
+            check(p[0] != 1, f"burrowd disconnected: {disconnect_of([(1, p)])}")
+            if p[0] == 98:
+                r = Reader(p[1:])
+                r.u32()
+                if r.string() == b"exit-status":
+                    r.boolean()
+                    status = r.u32()
+            if p[0] == 97:
+                c.w.send(bytes([97]) + u32(0))
+                break
+        lines = s.b.conn_lines(settle=5)
+        c.close()
+    check(adjusts[0] == 2097152 and adjusts[1] >= 1048576,
+          f"WINDOW_ADJUSTs {adjusts}: wanted the window's opening (2097152) and a give-back of at least half")
+    check(status == 0, f"exit status {status}; after the give-back burrowd sent {got}")
+    check(not any(" outcome window_exceeded " in x + " " for x in lines), f"burrowd logged an overrun: {lines[-2:]}")
+    return f"gave back {adjusts[1]} bytes of dropped input; 32 KiB more accepted; exit 0"
+
+
+@row
 def hostile_requests_refused():
     """Every request burrowd refuses, each wanting a reply: CHANNEL_FAILURE
     for each, the session still serves, and the log names them all."""
