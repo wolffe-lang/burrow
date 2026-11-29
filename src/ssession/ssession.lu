@@ -559,7 +559,7 @@ fn turn_once(
         // PROTOCOL §2.1: the channel's local output (the command's input)
         // is closed, so a client that understands it is told once with
         // eow@openssh.com; any other client goes on by the window. Never on
-        // a pty: its write fails only when the terminal is gone (bw06).
+        // a pty: its write fails only when the terminal is gone.
         if !pr.in_open &&
             !pr.pty &&
             !ch.sent_eow &&
@@ -602,7 +602,7 @@ fn turn_once(
     // stdout is closed, so the command's next write there fails as on a
     // closed pipe; its stderr is read to its end and dropped, whatever the
     // client's window, so errors do not stop it. A pty takes the request and
-    // ignores it (bw06).
+    // ignores it, since a pty cannot be half-closed.
     let quiet = ch.eow && !pr.pty
     if quiet && flow.started && !pr.out_eof {
         var so = copy pr.stdout
