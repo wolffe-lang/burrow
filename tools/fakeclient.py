@@ -86,7 +86,43 @@ class FakeClient:
         self.w.tx_key, self.w.rx_key = v.derive(k_mp, h, b"C", h, 64), v.derive(k_mp, h, b"D", h, 64)
         self.w.tx_seq = self.w.rx_seq = 0
         self.k_s = k_s
+        self.v_s = v_s
         return h
+
+    def rekex(self, i_s, before=()):
+        """The client's half of a re-exchange the server started with KEXINIT
+        `i_s` (RFC 4253 §9): `before` (payloads) go out first, as messages
+        already in flight when that KEXINIT arrived; then this side's KEXINIT
+        (no strict-kex name: PROTOCOL §1.10), KEX_ECDH_INIT and, after the
+        server's NEWKEYS, NEWKEYS, the first exchange hash kept as the session
+        identifier (RFC 4253 §7.2). Returns every message the server sent
+        between its KEXINIT and its NEWKEYS, as payloads."""
+        for p in before:
+            self.w.send(p)
+        i_c = v.kexinit(os.urandom(16), ["curve25519-sha256"], ["ssh-ed25519"], ["chacha20-poly1305@openssh.com"],
+                        ["hmac-sha2-256"], ["none"])
+        self.w.send(i_c)
+        secret = os.urandom(32)
+        q_c = v.x25519_base(secret)
+        self.w.send(bytes([30]) + string(q_c))
+        between = []
+        reply = self._recv()
+        while reply[0] != 31:
+            between.append(reply)
+            reply = self._recv()
+        r = Reader(reply[1:])
+        k_s, q_s = r.string(), r.string()
+        k_mp = v.mpint_unsigned(v.x25519(secret, q_s))
+        h = hashlib.sha256(string(V_C) + string(self.v_s) + string(i_c) + string(i_s) + string(k_s)
+                           + string(q_c) + string(q_s) + k_mp).digest()
+        p = self._recv()
+        while p != bytes([21]):
+            between.append(p)
+            p = self._recv()
+        self.w.rx_key, self.w.rx_seq = v.derive(k_mp, h, b"D", self.session_id, 64), 0
+        self.w.send(bytes([21]))
+        self.w.tx_key, self.w.tx_seq = v.derive(k_mp, h, b"C", self.session_id, 64), 0
+        return between
 
     def recv(self):
         """The next message, skipping EXT_INFO and global requests."""
