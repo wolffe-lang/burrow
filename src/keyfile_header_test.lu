@@ -1,0 +1,149 @@
+//! member: false
+
+// The header of a key file that group or others may read
+// (ci/readable-key-contract.json): handed in one byte at a time, the
+// reader asks for no byte past the base64 group that ends the header's
+// public key, gives none past the cap, and leaves its buffers zeroed. The
+// public key is RFC 8032 TEST 1's published one; every private section
+// here is filler, never a key.
+use keyfile
+use wire
+
+fn x(h: str) -> List[byte] {
+    wire.unhex(h) else List[byte]()
+}
+
+fn pub1() -> List[byte] {
+    x("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+}
+
+// A raw file: a header with these fields and `n` copies of a `pubtype`
+// blob holding pub1(), then 64 bytes of filler as its private section.
+fn raw(cipher: str, kdf: str, opts: int, n: int, pubtype: str) -> List[byte] {
+    var blob = List[byte]()
+    wire.put_text(mut blob, pubtype)
+    wire.put_string(mut blob, pub1())
+    var r = wire.bytes_of("openssh-key-v1")
+    (mut r).push(0 as byte)
+    wire.put_text(mut r, cipher)
+    wire.put_text(mut r, kdf)
+    var o = List[byte]()
+    var i = 0
+    while i < opts {
+        (mut o).push(7 as byte)
+        i += 1
+    }
+    wire.put_string(mut r, o)
+    wire.put_u32(mut r, n)
+    i = 0
+    while i < n {
+        wire.put_string(mut r, blob)
+        i += 1
+    }
+    var sect = List[byte]()
+    i = 0
+    while i < 64 {
+        (mut sect).push(i as byte)
+        i += 1
+    }
+    wire.put_string(mut r, sect)
+    r
+}
+
+// What the reader made of `text`: the key it gave (hex, "" for none), how
+// many bytes it asked for, and whether its buffers read back as zeros.
+struct Read {
+    key: str,
+    asked: int,
+    zeroed: bool,
+}
+
+fn read(text: str) -> Read {
+    let b = wire.bytes_of(text)
+    var r = keyfile.header_reader()
+    var asked = 0
+    var more = true
+    while more && asked < b.len {
+        more = keyfile.header_feed(mut r, b[asked])
+        asked += 1
+    }
+    let key = keyfile.header_done(mut r)
+    var zeroed = true
+    for v in r.raw {
+        if v as int != 0 {
+            zeroed = false
+        }
+    }
+    for v in r.group {
+        if v as int != 0 {
+            zeroed = false
+        }
+    }
+    for v in r.head {
+        if v as int != 0 {
+            zeroed = false
+        }
+    }
+    Read { key: wire.hex(key), asked: asked, zeroed: zeroed }
+}
+
+// The bytes of `text` through its `chars`-th base64 character after the
+// armour line.
+fn upto(text: str, chars: int) -> int {
+    let b = wire.bytes_of(text)
+    var i = 0
+    while b[i] as int != 10 {
+        i += 1
+    }
+    i += 1
+    var seen = 0
+    while seen < chars {
+        if b[i] as int != 10 {
+            seen += 1
+        }
+        i += 1
+    }
+    i
+}
+
+fn main() {
+    let want = wire.hex(pub1())
+    // Unencrypted: a 94-byte header, so 32 groups (128 characters).
+    let plain = keyfile.armor(raw("none", "none", 0, 1, "ssh-ed25519"))
+    let a = read(plain)
+    assert(a.key == want && a.asked == upto(plain, 128) && a.zeroed)
+    // Nothing a decoder could take after that point: the same answer.
+    let cut = plain[0..upto(plain, 128)] + "!!!!\n-----END OPENSSH PRIVATE KEY-----\n"
+    let a2 = read(cut)
+    assert(a2.key == want && a2.asked == upto(plain, 128) && a2.zeroed)
+    // Encrypted (aes256-ctr, bcrypt, 24 bytes of options): 126 bytes, 168
+    // characters; the public key is outside the encryption.
+    let enc = keyfile.armor(raw("aes256-ctr", "bcrypt", 24, 1, "ssh-ed25519"))
+    let e = read(enc)
+    assert(e.key == want && e.asked == upto(enc, 168) && e.zeroed)
+    // Blank lines before the armour, and CR LF line ends.
+    assert(read("\n\n" + plain).key == want)
+    assert(read(plain.replace("\n", "\r\n")).key == want)
+    // Just inside the cap: 257 bytes of options end the header at the
+    // 510th byte. One more byte of options ends it past the cap: none, and
+    // the reader stops at the cap.
+    let near = keyfile.armor(raw("none", "none", 257, 1, "ssh-ed25519"))
+    let n = read(near)
+    assert(
+        n.key == want && n.asked == upto(near, 468) && n.asked <= keyfile.header_cap() && n.zeroed,
+    )
+    let past = keyfile.armor(raw("none", "none", 258, 1, "ssh-ed25519"))
+    let q = read(past)
+    assert(q.key == "" && q.asked == keyfile.header_cap() && q.zeroed)
+    // None: two keys, another type, not armour, another armour, a file
+    // that ends inside the header.
+    assert(read(keyfile.armor(raw("none", "none", 0, 2, "ssh-ed25519"))).key == "")
+    assert(read(keyfile.armor(raw("none", "none", 0, 1, "ssh-rsa"))).key == "")
+    let other = read("this is not a key\n")
+    assert(other.key == "" && other.asked == 18 && other.zeroed)
+    assert(read("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n").key == "")
+    assert(read(plain[0..upto(plain, 100)]).key == "")
+    print(
+        "keyfile header: three headers to the byte, past the cap, five without a key, buffers zeroed",
+    )
+}
