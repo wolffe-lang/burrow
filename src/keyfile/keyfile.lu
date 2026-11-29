@@ -24,6 +24,17 @@
 //! `key_malformed` (anything else), and for a file `key_unreadable` and
 //! `key_permissions` (group or other may read it).
 //!
+//! **A file group or others may read** is never loaded (`load` refuses it).
+//! Only its public half is read, to be offered as the pinned `ssh` offers
+//! it (ci/readable-key-contract.json): the `ssh-ed25519` line of the `.pub`
+//! beside it; else the public key in the file's own header, which
+//! `PROTOCOL.key` keeps outside the private section and never encrypts.
+//! The header is read one byte at a time, never past the base64 group that
+//! ends that public key, nor past `header_cap()` bytes. Nothing after it is
+//! read, so the private section is never decoded. The bytes read are held
+//! only in byte buffers, zeroed before they are dropped. No string is made
+//! from them, since a string's bytes cannot be overwritten.
+//!
 //! **Key material.** Nothing here prints or formats a seed: refusals are
 //! tags, and their sentences are the caller's, naming the file and never
 //! its bytes.
@@ -254,4 +265,286 @@ pub fn load(path: str) -> Key ! refuse.Refusal {
         },
     }
     decode(text)?
+}
+
+/// The permission bits (mode % 0o1000) of an identity file that group or
+/// others may read, the pinned `ssh`'s test and `load`'s; -1 for any other
+/// file, and for one whose mode cannot be read (`load` then names why).
+pub fn open_mode(path: str) -> int {
+    let info = fs.stat(path) else { return -1 }
+    if fs.answered(info, 4) && info.mode % 64 != 0 {
+        return info.mode % 512
+    }
+    -1
+}
+
+/// The public half burrow offers for a file that group or others may read,
+/// which it never loads: the `ssh-ed25519` line of the `.pub` beside it, or
+/// else the public key in the file's own header (`header_public`); empty
+/// when neither gives one. The pinned `ssh` takes it so (measured).
+pub fn public_half(path: str) -> List[byte] {
+    let line = fs.read_text(path + ".pub") else ""
+    if line != "" {
+        let a = public_of_line(line) else List[byte]()
+        if a.len == 32 {
+            return a
+        }
+    }
+    header_public(path)
+}
+
+/// The public key in the header of the key file at `path`, or empty. The
+/// file is read one byte at a time and handed to a `HeaderReader`, which
+/// asks for no byte past the base64 group that ends that key, and none
+/// past `header_cap()`.
+pub fn header_public(path: str) -> List[byte] {
+    var f = fs.open(path) else { return List[byte]() }
+    var r = header_reader()
+    var more = true
+    while more {
+        var b = fs.read_chunk(mut f, 1) else List[byte]()
+        if b.len == 0 {
+            more = false
+        } else {
+            more = header_feed(mut r, b[0])
+            b[0] = 0 as byte
+        }
+    }
+    fs.close(take f) else {}
+    header_done(mut r)
+}
+
+/// The most bytes read from a file for its header, the armour line and
+/// every line break counted. A header that has not ended by then gives no
+/// public half.
+pub fn header_cap() -> int {
+    512
+}
+
+/// A header read in progress: `raw` every byte handed in, `group` the
+/// base64 group being filled (`filled` of its 4 values), `head` the header
+/// decoded so far; `state` 0 while it wants bytes, 1 when it found the
+/// public key (`public`), 2 when there is none.
+pub struct HeaderReader {
+    raw: List[byte],
+    line: int,
+    inside: bool,
+    group: List[byte],
+    filled: int,
+    head: List[byte],
+    state: int,
+    public: List[byte],
+}
+
+/// A reader before its first byte.
+pub fn header_reader() -> HeaderReader {
+    var g = List[byte]()
+    var i = 0
+    while i < 4 {
+        (mut g).push(0 as byte)
+        i += 1
+    }
+    HeaderReader {
+        raw: List[byte](),
+        line: 0,
+        inside: false,
+        group: g,
+        filled: 0,
+        head: List[byte](),
+        state: 0,
+        public: List[byte](),
+    }
+}
+
+/// Hands `r` the file's next byte; true while it wants another. Before the
+/// armour line, blank lines are passed over and any other line ends the
+/// read; inside, line breaks and spaces are passed over, every other byte
+/// must be base64, and each group decoded as it completes. The read ends
+/// when the header holds its first public key, when it cannot (`-`, `=` or
+/// any other byte where base64 is due, a key count other than 1, a key
+/// other than `ssh-ed25519`), or at `header_cap()` bytes.
+pub fn header_feed(mut r: HeaderReader, b: byte) -> bool {
+    if r.state != 0 {
+        return false
+    }
+    (mut r.raw).push(b)
+    let c = b as int
+    if !r.inside {
+        if c == 10 {
+            let kind = armour_line(r.raw, r.line, r.raw.len - 1)
+            if kind == 1 {
+                r.inside = true
+            } else if kind == 2 {
+                r.state = 2
+            }
+            r.line = r.raw.len
+        }
+    } else if !blank(c) {
+        let v = sextet(c)
+        if v < 0 {
+            r.state = 2
+        } else {
+            r.group[r.filled] = v as byte
+            r.filled += 1
+            if r.filled == 4 {
+                let g0 = r.group[0] as int
+                let g1 = r.group[1] as int
+                let g2 = r.group[2] as int
+                let g3 = r.group[3] as int
+                (mut r.head).push((g0 * 4 + g1 / 16) as byte)
+                (mut r.head).push((g1 % 16 * 16 + g2 / 4) as byte)
+                (mut r.head).push((g2 % 4 * 64 + g3) as byte)
+                zero(mut r.group)
+                r.filled = 0
+                let at = header_at(r.head)
+                if at == -2 {
+                    r.state = 2
+                } else if at >= 0 {
+                    r.public = r.head[at..at + 32]
+                    r.state = 1
+                }
+            }
+        }
+    }
+    if r.state == 0 && r.raw.len >= header_cap() {
+        r.state = 2
+    }
+    r.state == 0
+}
+
+/// Ends a read: every buffer `r` holds is overwritten with zeros, and the
+/// public key it found is returned (empty when there is none).
+pub fn header_done(mut r: HeaderReader) -> List[byte] {
+    zero(mut r.raw)
+    zero(mut r.group)
+    zero(mut r.head)
+    if r.state == 1 then copy r.public else List[byte]()
+}
+
+fn zero(mut b: List[byte]) {
+    var i = 0
+    while i < b.len {
+        b[i] = 0 as byte
+        i += 1
+    }
+}
+
+fn blank(c: int) -> bool {
+    c == 32 || c == 9 || c == 13 || c == 10
+}
+
+// A base64 character's value, or -1.
+fn sextet(c: int) -> int {
+    if c >= 65 && c <= 90 {
+        return c - 65
+    }
+    if c >= 97 && c <= 122 {
+        return c - 71
+    }
+    if c >= 48 && c <= 57 {
+        return c + 4
+    }
+    if c == 43 {
+        return 62
+    }
+    if c == 47 {
+        return 63
+    }
+    -1
+}
+
+// The line raw[from..to] before the armour, compared in place: 0 blank,
+// 1 the BEGIN line, 2 anything else.
+fn armour_line(raw: List[byte], from: int, to: int) -> int {
+    var a = from
+    var z = to
+    while a < z && blank(raw[a] as int) {
+        a += 1
+    }
+    while z > a && blank(raw[z - 1] as int) {
+        z -= 1
+    }
+    if a == z {
+        return 0
+    }
+    let want = wire.bytes_of("-----BEGIN OPENSSH PRIVATE KEY-----")
+    if z - a != want.len {
+        return 2
+    }
+    var i = 0
+    while i < want.len {
+        if raw[a + i] as int != want[i] as int {
+            return 2
+        }
+        i += 1
+    }
+    1
+}
+
+fn u32_at(d: List[byte], at: int) -> int {
+    let a = d[at] as int
+    let b = d[at + 1] as int
+    let c = d[at + 2] as int
+    let e = d[at + 3] as int
+    ((a * 256 + b) * 256 + c) * 256 + e
+}
+
+// Where the public key A starts in `d`, the header decoded so far: -1 when
+// `d` ends inside the header, -2 when the header is not one with one
+// `ssh-ed25519` key. The cipher, KDF and KDF options are passed over by
+// their lengths: the public key is outside what they encrypt.
+fn header_at(d: List[byte]) -> int {
+    let m = magic()
+    var i = 0
+    while i < m.len {
+        if i >= d.len {
+            return -1
+        }
+        if d[i] as int != m[i] as int {
+            return -2
+        }
+        i += 1
+    }
+    var pos = m.len
+    var field = 0
+    while field < 3 {
+        if pos + 4 > d.len {
+            return -1
+        }
+        let n = u32_at(d, pos)
+        if n > header_cap() {
+            return -2
+        }
+        pos += 4 + n
+        field += 1
+    }
+    if pos + 4 > d.len {
+        return -1
+    }
+    if u32_at(d, pos) != 1 {
+        return -2
+    }
+    pos += 4
+    if pos + 4 > d.len {
+        return -1
+    }
+    if u32_at(d, pos) != 51 {
+        return -2
+    }
+    pos += 4
+    if pos + 51 > d.len {
+        return -1
+    }
+    let t = wire.bytes_of("ssh-ed25519")
+    if u32_at(d, pos) != 11 || u32_at(d, pos + 15) != 32 {
+        return -2
+    }
+    var j = 0
+    while j < t.len {
+        if d[pos + 4 + j] as int != t[j] as int {
+            return -2
+        }
+        j += 1
+    }
+    pos + 19
 }
