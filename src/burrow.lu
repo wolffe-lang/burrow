@@ -221,7 +221,16 @@ fn run(s: config.Settings, pty: bool) -> int {
     var c = transport.dial(opts) else |e| {
         let name = "{e}"
         if name == "connect_refused" {
-            eprint("{program()}: connect to host {s.hostname} port {s.port}: Connection refused\r")
+            let tty_err = io.is_terminal(fs.stderr()) else false
+            if tty_err {
+                eprint(
+                    "{program()}: connect to host {s.hostname} port {s.port}: Connection refused",
+                )
+            } else {
+                eprint(
+                    "{program()}: connect to host {s.hostname} port {s.port}: Connection refused\r",
+                )
+            }
         } else if name == "timeout" {
             eprint(
                 "{program()}: connect to host {s.hostname} port {s.port}: Connection timed out\r",
