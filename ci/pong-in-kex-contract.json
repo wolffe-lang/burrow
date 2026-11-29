@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "baseline": "01383f48cd318f3840044d29db76df4f34796306",
+  "scope": "burrow must not send a PONG between its own KEXINIT and its own NEWKEYS; a reply owed for a PING that arrives in that window is sent once the exchange completes, in order",
+  "sources": {
+    "rfc4253": "https://www.rfc-editor.org/rfc/rfc4253.txt sections 7.1 and 9; sha256 b471173305154f6c66facffcf7a4a25fc5c32765cb30542120be6c20a88f1ed3",
+    "protocol": "OpenSSH PROTOCOL at V_10_0_P2 sections 1.9 and 1.10; sha256 62ef4f89e323fc357321cdbd39200c53f5dc95af22080900b603c240a1c41ed2"
+  },
+  "basis": [
+    "RFC 4253 7.1: once a party has sent KEXINIT, until it has sent NEWKEYS, it MUST NOT send any message other than 1 to 19 (not 5 or 6), 20 to 29 (no second KEXINIT) and 30 to 49. PONG is 193.",
+    "RFC 4253 7.1: after sending KEXINIT in a re-exchange, a party MUST be prepared to process any number of messages in flight before the peer's KEXINIT. A PING there must be accepted, not refused.",
+    "PROTOCOL 1.9: replies are sent in order, immediately except while rekeying is in progress, when they are queued until rekeying completes.",
+    "PROTOCOL 1.10: strict KEX filtering applies to the initial exchange only, where burrow already refuses a PING before the peer's KEXINIT; that stays."
+  ],
+  "defect": "Both exchange loops in src/transport/transport.lu, the client's exchange() and the server's server_exchange(), answer a PING that arrives after their own KEXINIT and before the peer's KEXINIT by sending a PONG at once.",
+  "rows": {
+    "client": "tools/check-hostile row ping-during-own-rekey: burrow (--test-preauth --test-traffic, RekeyLimit 16K) starts a re-exchange against tools/fakeserver.py. On burrow's KEXINIT the server sends a PING, then its own KEXINIT, and completes the exchange. It records every message burrow sends between its KEXINIT and its NEWKEYS.",
+    "server": "tools/check-server-hostile row hostile-ping-during-own-rekey: burrowd (RekeyLimit 16K) starts a re-exchange during a session from tools/fakeclient.py. On burrowd's KEXINIT the client sends a PING, then its own KEXINIT, and completes the exchange. It records every message burrowd sends between its KEXINIT and its NEWKEYS.",
+    "verdict": "Each row passes only when the exchange completes, nothing but key exchange messages come between the peer under test's KEXINIT and its NEWKEYS, and exactly one PONG with the PING's data comes after that NEWKEYS."
+  },
+  "test_only_additions": "A re-exchange half for the fake server (the client started it) and for the fake client (the server started it), both from RFC 4253 7 to 9 and RFC 8731, keeping the first exchange hash as the session identifier.",
+  "red_first": "Both rows are committed before the fix and shown red on the native and release tiers at that commit.",
+  "fix": "Each exchange loop keeps the PINGs it must answer and sends their PONGs, in order, after the exchange completes. No other transport behaviour changes.",
+  "plant": "Putting the immediate PONG back turns both rows red again.",
+  "takes": "Foreground, on a Linux host in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. Both new rows on both tiers red first and green after; then the whole check-hostile, check-server-hostile, check-transport and check-server suites and the forced crossing row on both tiers at the exact head. No retries.",
+  "unchanged": "No pin, oracle, image or workflow change. The new rows run inside the existing CI steps for their tools."
+}
