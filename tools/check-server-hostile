@@ -321,6 +321,97 @@ def hostile_input_dropped_given_back():
     return f"gave back {adjusts[1]} bytes of dropped input; 32 KiB more accepted; exit 0"
 
 
+def honest_send(c, conf, packets, size, wait=3):
+    """Sends the sealed `packets` (each `size` bytes of data) keeping strictly
+    to the peer's window, from its confirmation `conf` and each WINDOW_ADJUST
+    (RFC 4254 §5.2). On an empty window it waits up to `wait` seconds for an
+    adjustment. Returns (packets sent, adjustments, stall description or None,
+    messages seen meanwhile)."""
+    r = Reader(conf[1:])
+    r.u32()
+    r.u32()
+    window = r.u32()
+    sent, adjusts, seen = 0, 0, []
+    while sent < len(packets):
+        if window >= size:
+            c.s.sendall(packets[sent])
+            window -= size
+            sent += 1
+            continue
+        c.s.settimeout(wait)
+        try:
+            p = c._recv()
+        except (socket.timeout, TimeoutError):
+            return sent, adjusts, f"window {window} for {wait} s with {sent * size} of {len(packets) * size} bytes sent", seen
+        seen.append(p[0])
+        if p[0] == 1:
+            raise Fail(f"DISCONNECT while sending: {disconnect_of([(1, p)])}")
+        if p[0] == 93:
+            r = Reader(p[1:])
+            r.u32()
+            window += r.u32()
+            adjusts += 1
+        if p[0] in (96, 97, 98):
+            return sent, adjusts, f"the command's end ({p[0]}) came with {sent * size} of {len(packets) * size} bytes sent", seen
+    return sent, adjusts, None, seen
+
+
+@row
+def hostile_input_closed_no_stall():
+    """A command that closes its input at once and lives on
+    (`exec 0<&-; sleep 8; echo alive`), and a client that keeps strictly to
+    burrowd's window and sends three windows (6 MiB). An honest sender stops
+    at an empty window (RFC 4254 §5.2) and no message says its data will not
+    be read (§5.3), so burrowd gives back what it drops: no stall, then the
+    command's output, exit status 0 and CLOSE, and no window_exceeded. The
+    data is sealed before the exec request, so this client's speed does not
+    matter."""
+    with Server("hostile-input-closed-no-stall") as s:
+        c = logged_in(s)
+        c.open_session()
+        conf = c.recv()
+        check(conf[0] == 91, f"message {conf[0]} instead of the confirmation")
+        exec_req = c.w.encode(bytes([98]) + u32(0) + string(b"exec") + b"\x01"
+                              + string(b"exec 0<&-; sleep 8; echo alive"))
+        chunk = b"x" * 32768
+        packets = [c.w.encode(bytes([94]) + u32(0) + string(chunk)) for _ in range(192)]
+        c.s.sendall(exec_req)
+        ok = c.recv()
+        check(ok[0] == 99, f"message {ok[0]} instead of CHANNEL_SUCCESS")
+        t0 = time.monotonic()
+        sent, adjusts, stall, seen = honest_send(c, conf, packets, len(chunk))
+        took = time.monotonic() - t0
+        if stall:
+            lines = s.b.conn_lines(settle=1)
+            c.close()
+            raise Fail(f"stalled: {stall}; {adjusts} adjustments; then {seen[-6:]}")
+        c.w.send(bytes([96]) + u32(0))
+        out, status, got = b"", None, []
+        c.s.settimeout(15)
+        while True:
+            p = c._recv()
+            got.append(p[0])
+            if p[0] == 1:
+                raise Fail(f"burrowd disconnected: {disconnect_of([(1, p)])}")
+            if p[0] == 94:
+                out += Reader(p[5:]).string()
+            if p[0] == 98:
+                r = Reader(p[1:])
+                r.u32()
+                if r.string() == b"exit-status":
+                    r.boolean()
+                    status = r.u32()
+            if p[0] == 97:
+                c.w.send(bytes([97]) + u32(0))
+                break
+        lines = s.b.conn_lines(settle=5)
+        c.close()
+    check(b"alive" in out, f"the command's output {out!r}; then {got}")
+    check(status == 0, f"exit status {status}; then {got}")
+    check(not any(" outcome window_exceeded " in x + " " for x in lines), f"burrowd logged an overrun: {lines[-2:]}")
+    return f"{sent * len(chunk)} bytes in {took:.1f} s, {adjusts} adjustments, no stall; alive, exit 0"
+
+
 @row
 def hostile_requests_refused():
     """Every request burrowd refuses, each wanting a reply: CHANNEL_FAILURE
