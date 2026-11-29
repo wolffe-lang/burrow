@@ -50,6 +50,29 @@
   the destination is refused as one before it. Until now every word after the
   destination was the command, so `burrow host -e` connected and ran `-e`.
 
+### Changed behaviour
+
+- When the port or the user is given more than once on the command line,
+  burrow now takes the first one given, wherever it stands, as the pinned
+  `ssh` does (burrow#38). The port may come from `-p`, `-o Port=` or an
+  `ssh://` destination's port; the user from `-l`, `-o User=` or the
+  destination's `user@`. A command line that relied on the old order now
+  connects elsewhere or as someone else:
+
+  | Command line | Before | Now |
+  |---|---|---|
+  | `-p 1 -p 2 host` | port 2 | port 1 |
+  | `-p 1 -o Port=2 host` | port 2 | port 1 |
+  | `-p 1 ssh://host:2` | port 2 | port 1 |
+  | `-l a -l b host` | user b | user a |
+  | `-o User=dave -l carol host` | user carol | user dave |
+  | `-o User=dave bob@host` | user bob | user dave |
+
+  Unchanged: `-l carol bob@host` is still carol, `ssh://host:2 -p 1` still
+  port 2, `-o Port=1 -p 2 host` still port 1. The escape character (`-e`) and
+  the config file (`-F`) are still the last given, and `-i` still adds up in
+  order. A config file's values still come after the command line's.
+
 ## 0.1.0
 
 - Experimental: the first release, a preview. burrow has no post-quantum key
