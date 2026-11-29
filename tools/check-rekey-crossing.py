@@ -71,11 +71,12 @@ def sha256(path):
 
 # ---- witnesses: what each endpoint's own log says happened ----------------------------
 def client_forced(trace):
-    """The PING went out in epoch 1, before the client met any re-exchange the
-    server started; the very next event is that re-exchange (nothing sent in
-    between), and it completes. Returns the PING's tx_next."""
+    """The first PING went out in epoch 1, before the client met any
+    re-exchange the server started; the very next event is that re-exchange
+    (nothing sent in between), and it completes. Returns that PING's tx_next.
+    Amended: further PING sends may follow the crossed exchange."""
     names = [e["event"] for e in trace]
-    assert names.count("ping-send-enter") == 1 and names.count("ping-send-return") == 1, "one PING send"
+    assert "ping-send-enter" in names and "ping-send-return" in names, "no PING send"
     at = names.index("ping-send-return")
     ret = trace[at]
     assert names.index("ping-send-enter") == at - 1, "PING send events not adjacent"
@@ -93,26 +94,30 @@ def client_forced(trace):
 
 
 def client_early(trace):
-    """The client met the server's re-exchange before it sent its PING."""
+    """The client met the server's first re-exchange before its first PING."""
     names = [e["event"] for e in trace]
-    assert names.count("ping-send-enter") == 1, "one PING send"
+    assert "ping-send-enter" in names, "no PING send"
     first = next((i for i, e in enumerate(trace) if e["event"] == "rekey-enter" and e["by_server"] >= 1), None)
     assert first is not None and first < names.index("ping-send-enter"), \
         "the PING did not follow the server's re-exchange"
 
 
-def server_observations(log):
-    """The server's own record of its one re-exchange after authentication: the
-    KEXINIT it sent, the IGNOREs it read before the client's KEXINIT, the read
-    and send sequence numbers it reset at that exchange's NEWKEYS, and its output
-    byte count then and at close."""
+def server_epoch(log, k):
+    """The server's own record of its k-th re-exchange after authentication:
+    the KEXINIT it sent, the IGNOREs it read before the client's KEXINIT, the
+    read and send sequence numbers it reset at that exchange's NEWKEYS, and
+    its output byte count then and at close."""
     lines = [ln.rstrip() for ln in log.splitlines()]
     sent = [i for i, ln in enumerate(lines) if ln == KEX_SENT]
     obs = dict(kexinit_sent_after_auth=len(sent), ignores_between=None, read_reset=None, send_reset=None,
                output_at_newkeys=None, output_at_close=None)
-    if len(sent) != 1:
+    for ln in lines:
+        m = TRANSFERRED.match(ln)
+        if m:
+            obs["output_at_close"] = int(m[1])
+    if not 1 <= k <= len(sent):
         return obs
-    start = sent[0]
+    start = sent[k - 1]
     received = next((i for i in range(start + 1, len(lines)) if lines[i] == KEX_RECEIVED), None)
     if received is None:
         return obs
@@ -123,10 +128,35 @@ def server_observations(log):
             m = pattern.match(ln)
             if m and obs[key] is None:
                 obs[key] = int(m[1])
-        m = TRANSFERRED.match(ln)
-        if m:
-            obs["output_at_close"] = int(m[1])
     return obs
+
+
+def server_observations(log):
+    """The forced schedule's one server re-exchange."""
+    obs = server_epoch(log, 1)
+    if obs["kexinit_sent_after_auth"] != 1:
+        obs.update(ignores_between=None, read_reset=None, send_reset=None, output_at_newkeys=None)
+    return obs
+
+
+def crossings(trace, log):
+    """Amended witness, every mode: each PING send, and whether it crossed a
+    re-exchange the server started. Crossed: the client's next trace event is
+    that re-exchange's rekey-enter at the same tx_next. Confirmed: the server
+    reset its read sequence at the end of that exchange to the PING's tx_next
+    plus three, so it read the PING in that epoch, before the client's KEXINIT."""
+    out = []
+    for i, e in enumerate(trace):
+        if e["event"] != "ping-send-return":
+            continue
+        nxt = trace[i + 1] if i + 1 < len(trace) else None
+        crossed = bool(nxt and nxt["event"] == "rekey-enter" and nxt["by_server"] == e["by_server"] + 1
+                       and nxt["tx_next"] == e["tx_next"])
+        k = nxt["by_server"] if crossed else None
+        confirmed = crossed and server_epoch(log, k)["read_reset"] == e["tx_next"] + 3
+        out.append(dict(epoch=e["epoch"], tx_next=e["tx_next"], crossed=crossed, server_rekey=k,
+                        server_confirmed=confirmed))
+    return out
 
 
 def server_forced(obs, ping_tx_next):
@@ -386,25 +416,34 @@ def run(tier, mode, index):
     (dest / "server.log").write_text(log)
     trace = trace_parser.parse(stderr)
     obs = server_observations(log)
-    witness_error = forced_accepts = None
-    try:
-        relay_ok(relay, mode)
-        if mode == "forced":
-            server_forced(obs, client_forced(trace))
-        elif mode == "early":
-            client_early(trace)
-    except (AssertionError, ValueError) as exc:
-        witness_error = f"{type(exc).__name__}: {exc}"
+    cross = crossings(trace, log)
+    forced_accepts = None
     if mode != "forced":
         try:  # a live negative control for the forced witness
             server_forced(obs, client_forced(trace))
             forced_accepts = True
         except (AssertionError, ValueError):
             forced_accepts = False
+    witness_error = None
+    try:
+        relay_ok(relay, mode)
+        assert all(x["server_confirmed"] for x in cross if x["crossed"]), \
+            "the server log does not confirm a crossing the client trace shows"
+        if mode == "forced":
+            server_forced(obs, client_forced(trace))
+        elif mode == "early":
+            client_early(trace)
+            assert forced_accepts is False, "the forced witness accepted the early control"
+    except (AssertionError, ValueError) as exc:
+        witness_error = f"{type(exc).__name__}: {exc}"
+    # Amended: a control whose PING crossed a later re-exchange on its own is a
+    # natural crossing, judged as a crossing sample, never as the uncrossed path.
+    natural = mode != "forced" and any(x["crossed"] for x in cross)
     verdict = classify(relay["returncode"], stderr, trace, witness_error)
     outcome = dict(tier=tier, mode=mode, index=index, binary=str(binary.relative_to(ROOT)), binary_sha256=sha256(binary),
                    contract_sha256=sha256(CONTRACT), classification=verdict, returncode=relay["returncode"],
                    witness_error=witness_error, forced_witness_accepts=forced_accepts, relay=relay,
+                   crossings=cross, natural_crossing=natural,
                    server=obs, trace_events=trace, server_reaped=reaped,
                    authenticated="debug1: Authentication succeeded (publickey)." in stderr,
                    pong="PONG received" in stderr, timeout_line=TIMEOUT_LINE in stderr,
@@ -414,6 +453,7 @@ def run(tier, mode, index):
     print(f"{verdict.upper()} rekey-crossing tier={tier} mode={mode} index={index} exit={relay['returncode']} "
           f"seconds={outcome['seconds']} held={relay['events'][-1].get('held', 0) if relay['events'] else 0} "
           f"server_out_newkeys={obs['output_at_newkeys']} server_out_close={obs['output_at_close']} "
+          f"pings={len(cross)} crossed={sum(1 for x in cross if x['crossed'])} natural_crossing={natural} "
           f"scratch_removed={outcome['scratch_removed']}", flush=True)
     if witness_error:
         print(f"WITNESS {witness_error}", flush=True)
@@ -438,6 +478,20 @@ FORCED_LOG = "\n".join([
     "debug1: ssh_set_newkeys: rekeying out, input 269964 bytes 18965 blocks, output 6200 bytes 148 blocks",
     "debug1: ssh_packet_read_poll2: resetting read seqnr 262",
     "Transferred: sent 6200, received 269976 bytes", ""])
+# After the repair: a second PING once the crossed exchange completes, and its PONG.
+REPAIRED_TRACE = FORCED_TRACE + [_ev("ping-send-enter", 2, 0, 1), _ev("ping-send-return", 2, 1, 1),
+                                 _ev("pong-receipt", 2, 1, 1)]
+# A control that met the first re-exchange before its PING, whose PING then
+# crossed the second on its own.
+NATURAL_TRACE = [_ev("rekey-enter", 0, 0, 0), _ev("rekey-complete", 1, 0, 0), _ev("rekey-enter", 1, 40, 1),
+                 _ev("rekey-complete", 2, 0, 1), _ev("ping-send-enter", 2, 218, 1), _ev("ping-send-return", 2, 219, 1),
+                 _ev("rekey-enter", 2, 219, 2), _ev("rekey-complete", 3, 0, 2)]
+NATURAL_LOG = "\n".join([
+    "debug1: SSH2_MSG_KEXINIT sent [preauth]", KEX_SENT, IGNORE_READ, KEX_RECEIVED,
+    "debug1: ssh_packet_read_poll2: resetting read seqnr 43", KEX_SENT, IGNORE_READ, KEX_RECEIVED,
+    "debug1: ssh_packet_send2_wrapped: resetting send seqnr 3",
+    "debug1: ssh_set_newkeys: rekeying out, input 1 bytes 1 blocks, output 7412 bytes 148 blocks",
+    "debug1: ssh_packet_read_poll2: resetting read seqnr 222", "Transferred: sent 7412, received 1 bytes", ""])
 RELAY = dict(error=None, client_exited_first=True, undelivered_to_server=0,
              events=[dict(event="armed", t_ns=1), dict(event="released", t_ns=2, held=1100, after_ping_return=True)],
              counts=dict(client_received=270000, client_forwarded=270000, server_received=7000,
@@ -468,6 +522,24 @@ def self_test():
         bad_traces.append(t)
     bad_traces.append(FORCED_TRACE[:4])
     bad_traces.append(FORCED_TRACE[:2] + [_ev("rekey-enter", 1, 40, 1)] + FORCED_TRACE[2:])
+    bad_traces.append(FORCED_TRACE[:4] + [_ev("ping-send-enter", 1, 259, 0), _ev("ping-send-return", 1, 260, 0)]
+                      + FORCED_TRACE[4:])
+    # Amended witnesses: the repaired client's second PING keeps the forced
+    # witness; every crossing, natural or forced, needs the server's count.
+    server_forced(obs, client_forced(REPAIRED_TRACE))
+    assert crossings(REPAIRED_TRACE, FORCED_LOG) == [
+        dict(epoch=1, tx_next=259, crossed=True, server_rekey=1, server_confirmed=True),
+        dict(epoch=2, tx_next=1, crossed=False, server_rekey=None, server_confirmed=False)]
+    assert crossings(EARLY_TRACE, FORCED_LOG)[0]["crossed"] is False
+    assert crossings(NATURAL_TRACE, NATURAL_LOG) == [
+        dict(epoch=2, tx_next=219, crossed=True, server_rekey=2, server_confirmed=True)]
+    assert crossings(NATURAL_TRACE, NATURAL_LOG.replace("seqnr 222", "seqnr 221"))[0]["server_confirmed"] is False
+    assert crossings(NATURAL_TRACE, NATURAL_LOG.replace(KEX_SENT + "\n" + IGNORE_READ, IGNORE_READ, 1)
+                     )[0]["server_confirmed"] is False
+    client_early(NATURAL_TRACE)  # the frozen early witness accepted this; the crossing list now names it
+    assert _rejects(client_forced, NATURAL_TRACE)
+    assert classify(0, "debug1: Authentication succeeded (publickey).\nburrow: traffic: ... PONG received\n",
+                    REPAIRED_TRACE, None) == "pass"
     for t in bad_traces:
         assert _rejects(client_forced, t), f"forced client witness accepted {t}"
     for text in (FORCED_LOG.replace(KEX_SENT + "\n", KEX_SENT + "\n" + KEX_SENT + "\n", 1),
