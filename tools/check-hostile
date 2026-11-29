@@ -46,7 +46,7 @@ def tail(b, n=400):
     return b.decode("utf-8", "replace").strip()[-n:].replace("\n", " | ")
 
 
-def burrow(f, *extra, inp=None, cmd="true", timeout=60):
+def burrow(f, *extra, inp=None, cmd="true", timeout=60, stdin=None):
     d = WORK / "run"
     if d.exists():
         shutil.rmtree(d)
@@ -56,8 +56,8 @@ def burrow(f, *extra, inp=None, cmd="true", timeout=60):
     oraclelib.keygen(d / "id", "ed25519")
     args = [str(BIN), "-F", "none", "-p", str(f.port), "-o", f"UserKnownHostsFile={kh}", "-i", str(d / "id"),
             "-l", "row"] + list(extra) + ["127.0.0.1"] + ([cmd] if cmd is not None else [])
-    r = subprocess.run(args, input=inp if inp is not None else b"", capture_output=True, timeout=timeout,
-                       env={"PATH": "/usr/bin:/bin", "HOME": str(d)})
+    io = {"stdin": stdin} if stdin is not None else {"input": inp if inp is not None else b""}
+    r = subprocess.run(args, capture_output=True, timeout=timeout, env={"PATH": "/usr/bin:/bin", "HOME": str(d)}, **io)
     shutil.rmtree(d)
     return r
 
@@ -298,6 +298,74 @@ def ping_during_own_rekey():
     check(pongs == [data], f"PONGs after the exchange: {pongs}, wanted one carrying the PING's data")
     check(("then", 50) in ev, f"burrow did not go on to the login; events {ev}; {tail(r.stderr)}")
     return "PONG after NEWKEYS, once"
+
+
+@row
+def hostile_eow_stops_input():
+    """A server's eow@openssh.com (OpenSSH PROTOCOL §2.1) asks burrow to stop
+    sending: burrow stops reading its input for the channel and sends no more
+    CHANNEL_DATA, keeps the channel, writes the server's output and exits
+    with its status. burrow's input never ends (4 KiB every 20 ms) and the
+    server's window (2^31 - 1) never fills, so only the request can stop it.
+    A probe wanting a reply follows the request; burrow answers it in order,
+    so its FAILURE marks that the request was taken."""
+    def script(s, w):
+        w.s.settimeout(20)
+        before = 0
+        while True:
+            p = w.recv()
+            if p[0] == 94:
+                before += len(p) - 9
+                break
+            s.event("first", p[0])
+        w.send(s.to_client(98, fakeserver.string(b"eow@openssh.com"), b"\x00"))
+        w.send(s.to_client(98, fakeserver.string(b"probe@burrow.invalid"), b"\x01"))
+        while True:
+            p = w.recv()
+            if p[0] == 100:
+                break
+            if p[0] == 94:
+                before += len(p) - 9
+            else:
+                s.event("until-failure", p[0])
+        s.event("before", before)
+        end = time.monotonic() + 2
+        try:
+            while time.monotonic() < end:
+                w.s.settimeout(max(0.05, end - time.monotonic()))
+                p = w.recv()
+                s.event("after", p[0], len(p))
+        except (socket.timeout, TimeoutError):
+            pass
+        w.s.settimeout(20)
+        w.send(s.to_client(94, fakeserver.string(b"after eow\n")))
+        s.finish(w, 0)
+
+    feed = subprocess.Popen(
+        [sys.executable, "-I", "-c",
+         "import sys, time\nb = b'y' * 4096\nwhile True:\n    sys.stdout.buffer.write(b)\n"
+         "    sys.stdout.buffer.flush()\n    time.sleep(0.02)\n"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        with fakeserver.FakeServer(script, window=0x7fffffff) as f:
+            r = burrow(f, cmd="cat", stdin=feed.stdout)
+    finally:
+        feed.stdout.close()
+        try:
+            feed.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            feed.kill()
+            feed.wait()
+    ev = f.record["events"]
+    before = [e[1] for e in ev if e[0] == "before"]
+    check(before, f"no FAILURE for the probe; events {ev[-6:]}; server {f.record['error']}; {tail(r.stderr)}")
+    check(before[0] > 0, "burrow sent no input before the request")
+    after = [e for e in ev if e[0] == "after"]
+    data_after = sum(e[2] - 9 for e in after if e[1] == 94)
+    check(data_after == 0, f"burrow sent {data_after} bytes of input after the request; then {[e[1] for e in after][:6]}")
+    check(r.returncode == 0, f"exit {r.returncode}; stderr {tail(r.stderr)}; server {f.record['error']}")
+    check(r.stdout == b"after eow\n", f"stdout {r.stdout!r}")
+    return f"{before[0]} bytes before the request, none in the 2 s after; output written, exit 0"
 
 
 def main():
