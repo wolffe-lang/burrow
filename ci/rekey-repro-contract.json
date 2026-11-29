@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "question": "PING crossing rekey versus another lost-response fault; neither assumed",
+  "row": "rekey-by-server",
+  "traffic": "256K",
+  "server_rekey_limit": "32K",
+  "receive_timeout_ms": 30000,
+  "outer_timeout_seconds": 120,
+  "max_attempts_per_tier": 64,
+  "tiers": ["native", "release"],
+  "max_wall_seconds": 14400,
+  "retry_on_failure": false,
+  "stop_on_first_failure": true,
+  "trace_policy": "retain existing completed debug streams; packet metadata only, no keys or payload dumps",
+  "hypothesis_policy": "timeout alone is not evidence of a PING crossing rekey; missing log lines are inconclusive"
+}
