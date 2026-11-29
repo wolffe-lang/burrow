@@ -398,6 +398,17 @@ def key_lines(path):
     return [ln for ln in pathlib.Path(path).read_text().splitlines() if ln and not ln.startswith("-----")]
 
 
+def unprotected_lines(path):
+    """The pinned ssh's lines for a key file others can read (0644) which the server would take, as text: each CR LF
+    is read back as LF."""
+    at = "@" * 59 + "\n"
+    return (at + "@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\n" + at
+            + f"Permissions 0644 for '{path}' are too open.\n"
+            + "It is required that your private key files are NOT accessible by others.\n"
+            + "This private key will be ignored.\n"
+            + f'Load key "{path}": bad permissions\n')
+
+
 def refused_at(cond, r, name):
     try:
         refused(r, name)
@@ -482,18 +493,25 @@ def inert(row_name, opt, honest, login=unauthorized):
         outs.append(r)
         login(s, r)
 
+    # A key file others can read, which this sshd alone would take (ci/readable-key-contract.json): the run's own
+    # key is refused first; burrow offers this one, prints the pinned ssh's lines when it is accepted, and never
+    # signs with it. Under --test-preauth the login is never reached, and the condition holds as `login` says.
     d = run_dir(f"{row_name}-permissions")
     oraclelib.keygen(d / "id_open", "ed25519")
     os.chmod(d / "id_open", 0o644)
     secrets += key_lines(d / "id_open")
-    with oraclelib.Sshd(d / "sshd") as s:
-        before = s.log_text().count("Connection from")
+    with oraclelib.Sshd(d / "sshd", authorized=[str(d / "id_open") + ".pub"]) as s:
         r = burrow(s.port, known(d, s), "-i", str(d / "id_open"), *opt)
-        time.sleep(0.2)
-        conns = s.log_text().count("Connection from") - before
+        try:
+            login(s, r)
+        except Fail as e:
+            raise Fail(f"key file 0644: {e}")
+        log = s.log_text()
     outs.append(r)
-    refused_at("key file 0644", r, "key_permissions")
-    check(conns == 0, f"key file 0644: burrow connected ({conns}) before refusing the key")
+    check(not re.search(r"Accepted \S+ for ", log), "key file 0644: sshd logged a login")
+    if login is unauthorized:
+        check(unprotected_lines(d / "id_open") + "burrowtest@127.0.0.1: Permission denied (publickey).\n" in r.stderr,
+              f"key file 0644: not the pinned ssh's lines, then the denial; stderr: {tail(r.stderr)}")
 
     d = run_dir(f"{row_name}-honest")
     with oraclelib.Sshd(d / "sshd") as s:
