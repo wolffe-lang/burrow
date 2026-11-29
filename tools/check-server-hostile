@@ -23,7 +23,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import oraclelib  # noqa: E402
 import serverlib  # noqa: E402
 from fakeclient import FakeClient, disconnect_of, public_line  # noqa: E402
-from fakeserver import u32, string  # noqa: E402
+from fakeserver import Reader, u32, string  # noqa: E402
 
 ROOT = oraclelib.ROOT
 WORK = ROOT / "target" / "server-hostile"
@@ -229,24 +229,34 @@ def hostile_data_before_exec():
 
 @row
 def hostile_window_overrun():
+    """2 MiB + 32 KiB of data on burrowd's 2 MiB window (RFC 4254 §5.2)
+    while the command runs and never reads: window_exceeded, before any EOF
+    or exit-status. The exec request and every data packet are sealed before
+    anything is sent, and the data goes out in one write once the command
+    starts, so the overrun reaches burrowd while the command (`sleep 60`)
+    still runs however slow this pure-Python client is."""
     with Server("hostile-window-overrun") as s:
         c = logged_in(s)
         c.open_session()
         conf = c.recv()
         check(conf[0] == 91, f"message {conf[0]} instead of the confirmation")
-        c.request(0, b"exec", True, string(b"sleep 5"))
+        exec_req = c.w.encode(bytes([98]) + u32(0) + string(b"exec") + b"\x01" + string(b"sleep 60"))
+        chunk = b"z" * 32768
+        sealed = b"".join(c.w.encode(bytes([94]) + u32(0) + string(chunk)) for _ in range(65))
+        c.s.sendall(exec_req)
         ok = c.recv()
         check(ok[0] == 99, f"message {ok[0]} instead of CHANNEL_SUCCESS")
-        sent = 0
-        chunk = b"z" * 32768
-        while sent <= 2097152:
-            c.data(0, chunk)
-            sent += len(chunk)
+        t0 = time.monotonic()
+        c.s.sendall(sealed)
+        took = time.monotonic() - t0
         got = c.until_end()
         c.close()
+        types = [t for t, _ in got]
+        early = [t for t in types[:types.index(1)] if t in (96, 98, 97)] if 1 in types else []
+        check(not early, f"the command's end ({early}) came before burrowd's refusal: {types}")
         note = refused(got, 2, "window_exceeded")
         s.outcome("window_exceeded")
-        return note + f" after {sent} bytes"
+        return note + f" after {65 * len(chunk)} bytes, sent {took:.2f} s after CHANNEL_SUCCESS"
 
 
 @row
