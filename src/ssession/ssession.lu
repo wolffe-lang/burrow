@@ -553,7 +553,7 @@ fn turn_once(
             _ => {
                 // The command closed its input: what it would have read is dropped.
                 pr.in_open = false
-                pending.len
+                0
             },
         }
         if n > 0 {
