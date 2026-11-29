@@ -184,8 +184,11 @@ pub fn rekey_trace(c: Conn, event: str, message: int, length: int) {
     if word != "metadata-v1" || c.server {
         return
     }
-    if event != "ping-send-enter" && event != "ping-send-return" &&
-        event != "rekey-enter" && event != "rekey-complete" && event != "pong-receipt" {
+    if event != "ping-send-enter" &&
+        event != "ping-send-return" &&
+        event != "rekey-enter" &&
+        event != "rekey-complete" &&
+        event != "pong-receipt" {
         return
     }
     let now = time.monotonic_ns()
@@ -193,6 +196,7 @@ pub fn rekey_trace(c: Conn, event: str, message: int, length: int) {
         "rekey-meta v=1 event={event} t_ns={now} type={message} len={length} tx_next={c.tx.seq} rx_next={c.rx.seq} epoch={c.exchanges} by_us={c.by_us} by_server={c.by_server}",
     )
 }
+
 // rekey-meta helper end
 
 fn say(c: Conn, level: int, msg: str) {
