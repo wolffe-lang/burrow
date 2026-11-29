@@ -1,0 +1,215 @@
+//! member: false
+
+// The command line on both sides of the destination, as the pinned ssh reads
+// it (observed as a black box with `ssh -F none -G`; the shapes and their
+// results are in ci/cli-options-contract.json): burrow's options are read
+// after the destination too, up to the first word that is not one, or `--`;
+// a `--` before the destination ends them for good; the first port and the
+// first user given win, wherever they come from; the last escape character
+// and config file win; identity files add up in order. Every failed case is
+// printed, then the file fails.
+use config
+
+fn words(args: List[str]) -> str {
+    var out = ""
+    for a in args {
+        out = if out == "" then a else "{out} {a}"
+    }
+    "[{out}]"
+}
+
+fn ready(args: List[str], text: str) -> config.Settings {
+    var s = config.parse_args(args)
+    if s.refusal == "" && !s.print_version {
+        config.apply_config(mut s, text, "~/.ssh/config")
+    }
+    if s.refusal == "" && !s.print_version {
+        config.finish(mut s, "/home/u", "localuser")
+    }
+    s
+}
+
+fn port_is(args: List[str], want: int) -> int {
+    let s = ready(args, "")
+    if s.refusal == "" && s.port == want {
+        return 0
+    }
+    print("FAIL {words(args)}: port {s.port}, wanted {want} ({s.refusal} {s.detail})")
+    1
+}
+
+fn user_is(args: List[str], want: str) -> int {
+    let s = ready(args, "")
+    if s.refusal == "" && s.user == want {
+        return 0
+    }
+    print("FAIL {words(args)}: user {s.user}, wanted {want} ({s.refusal} {s.detail})")
+    1
+}
+
+fn command_is(args: List[str], host: str, want: str) -> int {
+    let s = ready(args, "")
+    if s.refusal == "" && s.host == host && config.remote_command(s) == want {
+        return 0
+    }
+    print(
+        "FAIL {words(args)}: host {s.host}, command '{config.remote_command(s)}', wanted {host} and '{want}' ({s.refusal} {s.detail})",
+    )
+    1
+}
+
+fn tty_is(args: List[str], want: str, verbose: int) -> int {
+    let s = ready(args, "")
+    if s.refusal == "" && config.tty_request(s) == want && s.verbose == verbose {
+        return 0
+    }
+    print(
+        "FAIL {words(args)}: tty {config.tty_request(s)} verbose {s.verbose}, wanted {want} {verbose} ({s.refusal} {s.detail})",
+    )
+    1
+}
+
+fn escape_is(args: List[str], want: int) -> int {
+    let s = ready(args, "")
+    if s.refusal == "" && s.escape == want {
+        return 0
+    }
+    print("FAIL {words(args)}: escape {s.escape}, wanted {want} ({s.refusal} {s.detail})")
+    1
+}
+
+fn file_is(args: List[str], want: str) -> int {
+    let s = config.parse_args(args)
+    if s.refusal == "" && s.config_file == want {
+        return 0
+    }
+    print(
+        "FAIL {words(args)}: config file '{s.config_file}', wanted '{want}' ({s.refusal} {s.detail})",
+    )
+    1
+}
+
+fn ids_are(args: List[str], first: str, second: str) -> int {
+    let s = ready(args, "")
+    if s.refusal == "" &&
+        s.identities.len == 2 &&
+        s.identities[0] == first &&
+        s.identities[1] == second {
+        return 0
+    }
+    print(
+        "FAIL {words(args)}: {s.identities.len} identities, wanted {first} then {second} ({s.refusal} {s.detail})",
+    )
+    1
+}
+
+fn refused_as(args: List[str], name: str, line: str) -> int {
+    let s = ready(args, "")
+    if s.refusal == name && s.line.starts_with(line) {
+        return 0
+    }
+    print("FAIL {words(args)}: refusal {s.refusal} '{s.line}', wanted {name} '{line}'")
+    1
+}
+
+fn main() {
+    var n = 0
+    // Options right after the destination are read.
+    n += port_is(["h", "-p", "2222"], 2222)
+    n += user_is(["h", "-l", "bob"], "bob")
+    n += tty_is(["h", "-t"], "yes", 0)
+    n += tty_is(["h", "-tt"], "force", 0)
+    n += tty_is(["h", "-vT"], "no", 1)
+    n += tty_is(["h", "-Tv"], "no", 1)
+    n += escape_is(["h", "-e", "%"], 37)
+    n += port_is(["h", "-o", "Port=2222"], 2222)
+    n += file_is(["h", "-F", "/cfg"], "/cfg")
+    let file_after = ready(["h", "-F", "none"], "Host *\n  Port 9\n")
+    if file_after.refusal != "" || file_after.port != 22 {
+        print("FAIL [h -F none]: the file was read (port {file_after.port}) {file_after.refusal}")
+        n += 1
+    }
+    let one_id = ready(["h", "-i", "/a"], "")
+    if one_id.refusal != "" || one_id.identities.len != 1 || one_id.identities[0] != "/a" {
+        print("FAIL [h -i /a]: {one_id.identities.len} identities {one_id.refusal}")
+        n += 1
+    }
+    let version = config.parse_args(["h", "-V"])
+    if version.refusal != "" || !version.print_version {
+        print("FAIL [h -V]: no version ({version.refusal} {version.detail})")
+        n += 1
+    }
+    // A glued argument, alone and at the end of a bundle.
+    n += port_is(["h", "-p2222"], 2222)
+    n += user_is(["h", "-lbob"], "bob")
+    n += escape_is(["h", "-e%"], 37)
+    n += port_is(["h", "-oPort=2222"], 2222)
+    n += port_is(["h", "-tp2222"], 2222)
+    n += tty_is(["h", "-tp2222"], "yes", 0)
+    // The first word that is not an option starts the command.
+    n += port_is(["h", "cmd", "-p", "2222"], 22)
+    n += command_is(["h", "cmd", "-p", "2222"], "h", "cmd -p 2222")
+    n += port_is(["h", "-p", "2222", "127.0.0.2"], 2222)
+    n += command_is(["h", "-p", "2222", "127.0.0.2"], "h", "127.0.0.2")
+    n += command_is(["h", "-"], "h", "-")
+    n += port_is(["h", "-p2222", "-lbob", "cmd", "arg", "-p", "3"], 2222)
+    n += user_is(["h", "-p2222", "-lbob", "cmd", "arg", "-p", "3"], "bob")
+    n += command_is(["h", "-p2222", "-lbob", "cmd", "arg", "-p", "3"], "h", "cmd arg -p 3")
+    // `--` after the destination ends the options and is dropped.
+    n += port_is(["h", "--", "-p", "2222"], 22)
+    n += command_is(["h", "--", "-p", "2222"], "h", "-p 2222")
+    n += port_is(["h", "-p", "2222", "--", "cmd", "-p", "3"], 2222)
+    n += command_is(["h", "-p", "2222", "--", "cmd", "-p", "3"], "h", "cmd -p 3")
+    n += tty_is(["h", "-t", "--", "cmd", "-p", "3"], "yes", 0)
+    n += port_is(["h", "-t", "--", "cmd", "-p", "3"], 22)
+    // `--` before the destination ends them for good.
+    n += port_is(["--", "h", "-p", "2222"], 22)
+    n += command_is(["--", "h", "-p", "2222"], "h", "-p 2222")
+    // After the destination a refusal is the one before it.
+    n += refused_as(["h", "-e"], "usage", "option requires an argument -- e\r")
+    n += refused_as(["h", "-Z"], "option_unknown", "unknown option -- Z\r")
+    n += refused_as(["-p", "1", "h", "-e"], "usage", "option requires an argument -- e\r")
+    // The port: the first given wins, by -p, -o Port= or an ssh:// port,
+    // in command-line order, on either side of the destination.
+    n += port_is(["-p", "1", "-p", "2", "h"], 1)
+    n += port_is(["-o", "Port=1", "-o", "Port=2", "h"], 1)
+    n += port_is(["h", "-o", "Port=1", "-o", "Port=2"], 1)
+    n += port_is(["-p", "1", "-o", "Port=2", "h"], 1)
+    n += port_is(["-o", "Port=1", "-p", "2", "h"], 1)
+    n += port_is(["-o", "Port=1", "h", "-p", "2"], 1)
+    n += port_is(["-p", "1", "h", "-o", "Port=2"], 1)
+    n += port_is(["-p", "1", "h", "-p", "2"], 1)
+    n += port_is(["h", "-p", "2222", "-p", "3333"], 2222)
+    n += port_is(["-p", "1", "ssh://h:2"], 1)
+    n += port_is(["ssh://h:2", "-p", "1"], 2)
+    // The user: the first given wins, by -l, -o User= or user@, where each
+    // stands.
+    n += user_is(["-l", "a", "-l", "b", "h"], "a")
+    n += user_is(["h", "-l", "a", "-l", "b"], "a")
+    n += user_is(["-l", "a", "h", "-l", "b"], "a")
+    n += user_is(["-l", "carol", "bob@h"], "carol")
+    n += user_is(["bob@h", "-l", "carol"], "bob")
+    n += user_is(["-l", "carol", "-o", "User=dave", "h"], "carol")
+    n += user_is(["-o", "User=dave", "-l", "carol", "h"], "dave")
+    n += user_is(["-o", "User=dave", "bob@h"], "dave")
+    n += user_is(["bob@h", "-o", "User=dave"], "bob")
+    n += user_is(["ssh://bob@h", "-l", "carol"], "bob")
+    n += user_is(["-l", "carol", "ssh://bob@h"], "carol")
+    // The escape character and the config file: the last given wins.
+    n += escape_is(["-e", "%", "-e", "^", "h"], 94)
+    n += escape_is(["h", "-e", "%", "-e", "^"], 94)
+    n += escape_is(["-e", "^", "h", "-e", "%"], 37)
+    n += file_is(["-F", "/cfg", "-F", "none", "h"], "none")
+    n += file_is(["-F", "none", "-F", "/cfg", "h"], "/cfg")
+    n += file_is(["-F", "/cfg", "h", "-F", "none"], "none")
+    n += file_is(["-F", "none", "h", "-F", "/cfg"], "/cfg")
+    // Identity files add up in command-line order, across the destination.
+    n += ids_are(["-i", "/a", "-i", "/b", "h"], "/a", "/b")
+    n += ids_are(["-i", "/b", "-i", "/a", "h"], "/b", "/a")
+    n += ids_are(["-i", "/a", "h", "-i", "/b"], "/a", "/b")
+    n += ids_are(["h", "-i", "/b", "-i", "/a"], "/b", "/a")
+    assert(n == 0)
+    print(
+        "config args: options after the destination, the command's first word, --, refusals, and which value wins",
+    )
+}
