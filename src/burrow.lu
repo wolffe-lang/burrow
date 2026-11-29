@@ -308,7 +308,7 @@ fn run(s: config.Settings, pty: bool) -> int {
         // pty, once the terminal is back in its own mode (its LF there
         // reaches the screen as CR LF); `~.` wrote its own.
         if ok && pty && !tty.closed {
-            eprint("Connection to {s.hostname} closed.\r")
+            eprint("Connection to {s.hostname} closed.")
         }
     }
     if !ok {
