@@ -37,8 +37,10 @@ def hooks():
 def source_unchanged():
     # The client's pin is the re-ping traffic routine (burrow#18) with its trace
     # lines removed; before it, aab6fbb1f260ea426ef515e7ce553026344e2efb97c4903755ebb79d2dbe7421.
+    # The transport's is the queued PONG during its own exchange (burrow#55);
+    # before it, fe698cf4d4481ec05bfd1546a3d1e09fb39844e0ee34995371c9b1900c0b0e89.
     expected={'src/burrow.lu':'4f5229a8e31c23d11831bc7ac81fda6c8de478cb8f3bf3029fa0b7ca0953ce5f',
-              'src/transport/transport.lu':'fe698cf4d4481ec05bfd1546a3d1e09fb39844e0ee34995371c9b1900c0b0e89'}
+              'src/transport/transport.lu':'b7838725154abf904eac49d7bbae22db1357dd40526f75002caf3e47e5367a98'}
     for name,want in expected.items():
         source=(ROOT/name).read_text()
         source=re.sub(r'^// rekey-meta helper begin\n.*?^// rekey-meta helper end\n\n','',source,flags=re.M|re.S)
