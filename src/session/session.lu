@@ -483,7 +483,7 @@ fn turn_once(
         pump(mut c, mut ch, plan)?
         return
     }
-    let want_in = flow.stdin_open && !ch.sent_eof && !ch.eow && !ch.got_close
+    let want_in = flow.stdin_open && !ch.sent_eof && !ch.got_close
     // A pending escape character may come out with the next byte: one
     // byte of room kept for it.
     let room = if flow.esc_pending {
