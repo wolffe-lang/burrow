@@ -1094,9 +1094,11 @@ def cli_line_endings_file():
 # (case, args, a config file's text or None, the piece)
 CONFIG_LINES = [
     ("unknown-flag", ["-Z", "127.0.0.1", "true"], None, b"unknown option -- Z"),
-    # -e with nothing after it, before any destination: burrow reads options only before the destination, where
-    # the pinned ssh reads them after it too, so `127.0.0.1 -e` is a command to burrow (measured on burrow).
     ("missing-argument", ["-e"], None, b"option requires an argument -- e"),
+    # After the destination, as the pinned ssh reads options there too; `-p 1` before it, so a client that took
+    # these words for the command would try to connect instead.
+    ("missing-argument-after", ["-p", "1", "127.0.0.1", "-e"], None, b"option requires an argument -- e"),
+    ("unknown-flag-after", ["-p", "1", "127.0.0.1", "-Z"], None, b"unknown option -- Z"),
     ("bad-port-flag", ["-p", "0", "127.0.0.1", "true"], None, b"Bad port '0'"),
     ("o-unknown-keyword", ["-o", "Foo=bar", "127.0.0.1", "true"], None, b"Bad configuration option: foo"),
     ("o-bad-strict", ["-o", "StrictHostKeyChecking=maybe", "127.0.0.1", "true"], None, b"unsupported option"),
@@ -1161,6 +1163,42 @@ def cli_user_precedence():
     compare(d, f"burrow {rb[0]} {rb[1]!r}\nssh {rs[0]} {rs[1]!r}\n")
     check(rb[0] == rs[0] and rb[1] == rs[1], f"burrow {rb[0]} {rb[1]!r} {tail(rb[2])}; ssh {rs[0]} {rs[1]!r}")
     return f"-l wins for both: exit {rs[0]}, {rs[1].decode().strip()}"
+
+
+@row
+def cli_options_after_destination():
+    """Options after the destination are read up to the command's first word or `--`, and the first port and the
+    first user given win wherever they stand, as the pinned ssh reads them (ci/cli-options-contract.json). Both
+    clients run the same arguments against the row's sshd, under SHELL=/bin/sh, a scratch HOME and `-F none`, and
+    must agree on exit status and stdout; the known_hosts file and the key go before the destination."""
+    d = run_dir("cli-options-after-destination")
+    env = {"SHELL": "/bin/sh"}
+    out = []
+    with session_server(d) as s:
+        kh = known(d, s)
+        pre = ["-o", f"UserKnownHostsFile={kh}", "-i", str(d / "id_user")]
+        port = str(s.port)
+        # (case, arguments, the exit status and stdout both must give)
+        cases = [
+            ("after", pre + ["-l", USER, "127.0.0.1", "-p", port, "echo", "ok", "-p", "1"], (0, b"ok -p 1\n")),
+            ("dashdash", pre + ["-l", USER, "127.0.0.1", "-p", port, "--", "echo", "-p", "2"], (0, b"-p 2\n")),
+            ("first-port", pre + ["-l", USER, "-p", port, "127.0.0.1", "-p", "1", "echo", "first"], (0, b"first\n")),
+            ("first-port-o", pre + ["-l", USER, "-p", "1", "-o", f"Port={port}", "127.0.0.1", "true"], (255, b"")),
+            ("user-at-first", pre + ["-p", port, f"{USER}@127.0.0.1", "-l", "nobody", "id", "-un"],
+             (0, f"{USER}\n".encode())),
+            ("o-user-first", pre + ["-p", port, "-o", "User=nobody", f"{USER}@127.0.0.1", "id", "-un"], None),
+        ]
+        for name, args, want in cases:
+            rb = burrow(d, args, env=env)
+            rs = ssh(d, args, env=env)
+            out.append(f"{name}: ssh exit {rs[0]} stdout {rs[1]!r}; burrow exit {rb[0]} stdout {rb[1]!r} "
+                       f"stderr {tail(rb[2], 200)!r}")
+            compare(d, "\n".join(out) + "\n")
+            if want is not None:
+                check(rs[:2] == want, f"harness: {name}: the pinned ssh gave exit {rs[0]} {rs[1]!r}, wanted {want}")
+            check(rb[:2] == rs[:2], f"{name}: burrow exit {rb[0]} {rb[1]!r} ({tail(rb[2], 200)}); "
+                                    f"ssh exit {rs[0]} {rs[1]!r}")
+    return f"{len(cases)} cases alike: options after the destination, --, the first port and user"
 
 
 # ---- a shell with no pty (-T, no command) -------------------------------------------
