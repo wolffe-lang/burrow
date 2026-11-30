@@ -146,6 +146,8 @@ jobs:
         run: python3 -I ci/oracle-image-engine-test.py
       - name: Vectors regenerate byte for byte
         run: python3 -I tools/vectorgen.py --check src/kexvec/kexvec.lu && python3 -I tools/nistvec.py --check ci/vectors/nist-sha1.rsp src/sha1vec/sha1vec.lu
+      - name: The rekey trace guard, the client and transport sources held to their pins outside trace lines
+        run: python3 -I tools/check-rekey-trace.py
       - name: Format and both compiler tiers
         id: build
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
