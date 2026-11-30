@@ -105,6 +105,40 @@
   Unchanged: a usable file that cannot be loaded (malformed, encrypted, of
   another type) is still refused before connecting, and what counts as
   readable (any permission bit for group or others) is the same.
+- The home directory behind `~` and the default remote user now come from
+  the account's line in `/etc/passwd`, as the pinned `ssh` takes them, not
+  from `HOME`, `USER` or `LOGNAME` (burrow#71). That covers:
+  - the default `~/.ssh/config`, `~/.ssh/id_ed25519`, `~/.ssh/known_hosts`
+    and `~/.ssh/known_hosts2`, read and, under accept-new, written;
+  - `~/` in `-i`, `IdentityFile`, `UserKnownHostsFile` and
+    `GlobalKnownHostsFile`.
+
+  `~name/` now expands to that user's home. A name with no line refuses
+  with `ssh`'s `tilde_expand: No such user NAME`, as `tilde_user_unknown`.
+  `-F` is still taken as written, as `ssh` takes it.
+
+  burrow reads `/etc/passwd` once, at most 4 MiB, and the uid's line must
+  have seven fields, a plain name, a decimal gid and a home starting with
+  `/`, in at most 4096 bytes. Otherwise it refuses as `account_malformed`.
+  The pinned `ssh` is looser here: it takes six fields, an empty or
+  relative home and a long line.
+
+  A user with no line in `/etc/passwd` keeps `HOME` and `USER`, else
+  `LOGNAME`. The pinned `ssh` refuses that user instead
+  (`No user exists for uid N`). The reason is macOS: accounts made in
+  System Settings live in the directory service, which the file cannot
+  see. With no line, no absolute `HOME`, or no name when one is needed,
+  burrow refuses as `account_unknown`. It no longer logs in with an empty
+  user name.
+
+  | Situation | Before | Now |
+  |---|---|---|
+  | `HOME` points away from the account's home | `~/.ssh/…`, `~/…` from `HOME` | from the account's home, as `ssh` |
+  | `HOME` unset | `/.ssh/…` | the account's home |
+  | no `-l`, `USER=bob` | user `bob` | the account's name, as `ssh` |
+  | no `-l`, `USER` and `LOGNAME` unset | an empty user name sent, refused by the server | the account's name; with no passwd line, `account_unknown` before connecting |
+  | `-i ~alice/k` | `~alice/k` taken literally | alice's home + `/k`; unknown name: `tilde_expand: No such user alice` |
+  | no line in `/etc/passwd` | `HOME`, `USER` | the same (`ssh` refuses) |
 
 ## 0.1.0
 
