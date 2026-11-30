@@ -7,7 +7,12 @@ The macOS rows (and any host without the pinned container): burrowd runs
 unprivileged, serving the user who runs it (on macOS it can do nothing
 else: std cannot change a process's ids there), on 127.0.0.1, with a host
 key and a user key made by burrow-keygen for the run under a scratch HOME.
-burrow is the client. There is no pinned sshd on such a host, so these rows
+burrow is the client, and every burrow command names the files it reads
+(`Local.files`: -F none, one identity, the run's known_hosts): burrow takes
+~ from the passwd line for its uid, not from HOME, and on Linux that line is
+the invoking user's own, whose ~/.ssh a row never reads or writes. On macOS
+the account has no passwd line and burrow takes HOME, the scratch one; the
+rows are the same on both. There is no pinned sshd on such a host, so these rows
 hold burrowd to its own behaviour on Linux (tools/check-server holds that
 to sshd): a command and its exit codes, both streams byte for byte, 64 MiB
 through cat, an unlisted key, no command, root refused, git through it when
@@ -125,9 +130,17 @@ class Local:
         r = run([str(self.bin / "burrow-keygen"), "-q", "-t", "ed25519", "-f", str(path), "-N", "", "-C", comment], env=self.env())
         check(r[0] == 0, f"burrow-keygen: {r[2][-200:]!r}")
 
+    def files(self, key=None, known_hosts=None):
+        """burrow's options naming every file it reads: no config, one
+        identity (the run's user key unless `key`) and the run's known_hosts
+        (unless `known_hosts`). Nothing is left to ~, which on Linux is the
+        invoking user's own home (the module's docstring)."""
+        return ["-F", "none", "-o", "IdentitiesOnly=yes", "-i", str(key or self.home / ".ssh" / "id_ed25519"),
+                "-o", f"UserKnownHostsFile={known_hosts or self.home / '.ssh' / 'known_hosts'}"]
+
     def ssh(self, args, user=None, inp=None, env=None):
-        return run([str(self.bin / "burrow"), "-p", str(self.port), "-l", user or self.user, "127.0.0.1"] + list(args),
-                   inp=inp, env=self.env(env))
+        return run([str(self.bin / "burrow")] + self.files() + ["-p", str(self.port), "-l", user or self.user, "127.0.0.1"]
+                   + list(args), inp=inp, env=self.env(env))
 
     def lines(self):
         time.sleep(0.5)
@@ -192,8 +205,8 @@ def local_no_pty_term_system():
 
 @row
 def local_env():
-    r = run([str(L.bin / "burrow"), "-o", "SendEnv=GIT_PROTOCOL", "-p", str(L.port), "-l", L.user, "127.0.0.1",
-             "echo $GIT_PROTOCOL:$HOME:$USER:$SHELL"], env=L.env({"GIT_PROTOCOL": "version=2"}))
+    r = run([str(L.bin / "burrow"), "-o", "SendEnv=GIT_PROTOCOL"] + L.files() + ["-p", str(L.port), "-l", L.user,
+             "127.0.0.1", "echo $GIT_PROTOCOL:$HOME:$USER:$SHELL"], env=L.env({"GIT_PROTOCOL": "version=2"}))
     check(r[1] == f"version=2:{L.home}:{L.user}:/bin/sh\n".encode(), f"{r[1]!r}")
     # The session runs in the scratch HOME with /bin/sh, never the invoking
     # user's own HOME or login shell.
@@ -205,8 +218,8 @@ def local_env():
 def local_unlisted():
     k = WORK / "other"
     L.keygen(k, "other")
-    r = run([str(L.bin / "burrow"), "-i", str(k), "-o", "IdentitiesOnly=yes", "-p", str(L.port), "-l", L.user,
-             "127.0.0.1", "true"], env=L.env())
+    r = run([str(L.bin / "burrow")] + L.files(key=k) + ["-p", str(L.port), "-l", L.user, "127.0.0.1", "true"],
+            env=L.env())
     check(r[0] == 255 and b"Permission denied (publickey)." in r[2], f"{r[0]} {r[2][-200:]!r}")
     return "Permission denied (publickey)."
 
@@ -280,7 +293,7 @@ def local_git():
     check(run([git, "-C", str(seed), "add", "."], env=env)[0] == 0, "add")
     check(run([git, "-C", str(seed), "commit", "-q", "-m", "one"], env=env)[0] == 0, "commit")
     check(run([git, "clone", "-q", "--bare", str(seed), str(srv)], env=env)[0] == 0, "bare")
-    cmd = f"{L.bin / 'burrow'} -p {L.port}"
+    cmd = shlex.join([str(L.bin / "burrow")] + L.files() + ["-p", str(L.port)])
     url = f"{L.user}@127.0.0.1:repo.git"
     # The session's PATH is burrowd's fixed one: git's own programs by path.
     up = shutil.which("git-upload-pack") or "git-upload-pack"
@@ -364,9 +377,7 @@ def on_terminal(args, steps=(), rows=24, cols=80, modes=None, stdin_data=None, k
     problem = None
     before = after = None
     if argv is None:
-        argv = [str(L.bin / "burrow"), "-F", "none", "-p", str(L.port), "-l", L.user]
-        if key:
-            argv += ["-i", str(key)]
+        argv = [str(L.bin / "burrow")] + L.files(key=key) + ["-p", str(L.port), "-l", L.user]
     command = list(argv) + list(args)
 
     def close(fd):
@@ -810,8 +821,7 @@ def local_keystroke():
                     os.write(master, bytes([k]))
                     keys.append(time.monotonic())
 
-            argv = [str(L.bin / "burrow"), "-F", "none", "-p", str(relay.port), "-l", L.user,
-                    "-o", f"UserKnownHostsFile={kh}"] + opts
+            argv = [str(L.bin / "burrow")] + L.files(known_hosts=kh) + ["-p", str(relay.port), "-l", L.user] + opts
             r = on_terminal(["-t", "127.0.0.1", "echo ready; sleep 5"], steps=[(b"ready", typing)], argv=argv)
             relay.t.join(5)
             check(r[0] == 0 and keys and relay.c2s, f"{setting} run {run}: exit {r[0]}, transcript {r[1][-200:]!r}")
