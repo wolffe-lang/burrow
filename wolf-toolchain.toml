@@ -14,24 +14,31 @@
 # pseudo-terminal calls; it is now wolf-std trunk 77cf3210, which holds
 # that change merged (its std/ tree the same as 5263a1fc's).
 
+# 2026-11-30: wolf release 462649415 (v0.2.42, tag commit 95e4053f)
+# and lupin release 456389804 (v0.1.63), read twice from the release API,
+# agreeing on asset ids and digests. The std pin is d58f9e1c, the commit
+# the wolf 0.2.42 archive bundles (its std/STD-REV); it holds 77cf3210,
+# 163 commits on, so a release now bundles everything burrow asked of the
+# std, and tools/fetch-toolchain stages the std at this pin either way.
+
 [wolf]
-version = "0.2.39"
+version = "0.2.42"
 repo = "wolffe-lang/wolf-lang"
-rev = "3fc86f77795afbbd6fbe483fef76c08e7f13a840"
-version_line = "wolf 0.2.39 (wolfgang, pin 3fc86f7)"
-aarch64-apple-darwin = "63de947671c240fc8be3e3480bb36321b0a6ac0b5e12e16bdae164d9050cfde0"
-x86_64-unknown-linux-gnu = "53f75d2b2dd79c0532b21920bc9f073098154aa0133caa2405209a1ef2af0457"
-aarch64-unknown-linux-gnu = "390b6548d6bd8c7eac3ae0a1d09099437564418440de782caca45954463dd344"
+rev = "95e4053fc4cb818e18454057bc5557f75d5571c3"
+version_line = "wolf 0.2.42 (wolfgang, pin 95e4053)"
+aarch64-apple-darwin = "0ff7cdd717795bb239622a51078667a46312c2f386656496fc8fb90642c9ef98"
+x86_64-unknown-linux-gnu = "6c4e02cefc1caf58b3fdf53364723ffac6d7be24c57ed6a739f7cf09271d179c"
+aarch64-unknown-linux-gnu = "4fa46005b75e753e364d07ebe65eaba4432e080a486582198801cd1a93d652b0"
 
 [lupin]
-version = "0.1.61"
+version = "0.1.63"
 repo = "wolffe-lang/wolf-interp"
-rev = "a10cbe5745d6092752217932851d3b9c12c66b4d"
-version_line = "lupin 0.1.61 (wolf-interp, reference interpreter at pin 5f1f1c9)"
-aarch64-apple-darwin = "7236424618f5bbf1e5f7693cd6333df90b715e1401b08b795668cbb1425ed5af"
-x86_64-unknown-linux-gnu = "61ce849eac0b531803e5bdf1fe07d91d3d69ecb57f83c5e7eb7c5d553cbef41b"
-aarch64-unknown-linux-gnu = "3a2b92423e53a6b539e30b8a4f055c09ccac30853f332da3305966550d1ac7d3"
+rev = "2becebc40bfb897de99c8e38f972566a5ae3059b"
+version_line = "lupin 0.1.63 (wolf-interp, reference interpreter at pin 5f1f1c9)"
+aarch64-apple-darwin = "8e6a14d7192170275af558f7258f1705c70ea9b7b7721ef87db9949d20d4482a"
+x86_64-unknown-linux-gnu = "45e71c6f8f577f045312d58be28e70abd5f94f2160740043976da041501df554"
+aarch64-unknown-linux-gnu = "3a8e83f26cf24a3a40450e1508fe66b51abdf53d077107dcac33f3768fd92a6e"
 
 [std]
 repo = "wolffe-lang/wolf-std"
-rev = "77cf3210a82c93dc05ded987c249bb69e79b0a89"
+rev = "d58f9e1ce3af39b65a1502db21c7e6656b9f2b64"
