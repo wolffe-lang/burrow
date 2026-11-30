@@ -143,6 +143,18 @@
       "where": "rows.user-from-passwd",
       "was": "As root, no -l. u1: USER=LOGNAME=burrowtest. u2: USER and LOGNAME unset. Exit status, stdout (`id -un`), the logged-in user and stderr agree, with ssh's `debug1: permanently_set_uid` line set aside.",
       "now": "As root, no -l. u1: USER=LOGNAME=burrowtest. u2: USER and LOGNAME unset. Exit status, stdout (`id -un`), the logged-in user and stderr agree, stderr whole (the root session's `debug1: permanently_set_uid` line reaches both clients)."
+    },
+    {
+      "date": "2026-11-30",
+      "where": "amendments[0] (its last sentence)",
+      "was": "No other row reads a default file from HOME: check-den, check-live and check-github already install their files in the account's home and set HOME to it; check-transport, check-hostile, check-server and check-server-hostile pass -F none, -i and UserKnownHostsFile; and check-server-local runs on macOS, where the account has no passwd line and HOME is kept.",
+      "now": "check-server-local runs in the linux job too, on the bare runner as the runner's user, whose passwd line names its own home. Its rows left burrow's known_hosts, identity and config to ~, so at the repair head burrow looked for them in that home, not the scratch HOME the rows wrote, and four of its five Linux rows were red in hosted CI: local-command refused as host_key_unknown, and local-signal, local-no-pty-term and local-log after it. Its rows now name every file burrow reads (-F none, IdentitiesOnly with one -i, UserKnownHostsFile) and leave nothing to ~, so they never read the invoking user's own ~/.ssh, on Linux or macOS. Every other place a row starts burrow was read for this: check-den, check-live, check-github, measure-den and diag-command-form install their files in the account's home and set HOME to it; check-session (outside the home rows), check-transport, check-hostile, check-rekey-crossing, measure-handshake and measure-session pass -F none, -i and UserKnownHostsFile; check-server, check-server-hostile and check-server-git start the pinned ssh, not burrow; check-version and the release smoke run only `burrow -V`, which exits before the account is read."
+    },
+    {
+      "date": "2026-11-30",
+      "where": "takes",
+      "was": "then the whole check-session and check-transport suites on both tiers and check-test at the exact head. No retries.",
+      "now": "then, at the exact head and on both tiers, every suite the linux job runs: check-session (and its --timing rows), check-transport, check-hostile, check-server, check-server-hostile, the forced rekey crossing, check-test, and check-server-local as an ordinary user with a passwd line (the image's uid 1000 under --userns=keep-id, HOME a scratch directory), its Linux rows red first at the earlier head. No retries."
     }
   ]
 }
