@@ -89,7 +89,7 @@ fn main() {
             blob,
         ).starts_with("refused 1: the option environment"),
     )
-    // bw06: who may have a pty (sshd(8)): no-pty and restrict refuse it,
+    // Who may have a pty (sshd(8)): no-pty and restrict refuse it,
     // pty after restrict grants it again, left to right.
     assert(akeys.find(line("", blob), blob).pty)
     assert(akeys.find(line("command=\"x\"", blob), blob).pty)

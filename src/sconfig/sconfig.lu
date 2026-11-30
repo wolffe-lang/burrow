@@ -1,7 +1,7 @@
 //! member: true
 //!
 //! burrow.sconfig — burrowd's command line and configuration file
-//! (R-bw04-1): a subset of `sshd(8)`'s flags and of `sshd_config(5)`.
+//! (notes/the-server.md): a subset of `sshd(8)`'s flags and of `sshd_config(5)`.
 //!
 //! **The command line:** `burrowd [-DeqTtV] [-E log_file] [-f config_file]
 //! [-g login_grace_time] [-h host_key_file] [-o option] [-p port]`. `-D`
@@ -19,16 +19,16 @@
 //! `keyword value` or `keyword=value`, keywords case-insensitive, `#` lines
 //! comments, double quotes around a value with spaces. The keywords burrowd
 //! takes, with `sshd_config(5)`'s defaults where burrowd has the feature:
-//! `AcceptEnv` (`GIT_PROTOCOL` only, R-bw04-4), `AuthorizedKeysFile`
+//! `AcceptEnv` (`GIT_PROTOCOL` only), `AuthorizedKeysFile`
 //! (`.ssh/authorized_keys .ssh/authorized_keys2`; `%h`, `%u`, `%%`),
 //! `HostKey` (one; `/etc/burrowd/ssh_host_ed25519_key`), `ListenAddress`
-//! (loopback, `127.0.0.1` and `::1`, unless named, R-bw04-6),
+//! (loopback, `127.0.0.1` and `::1`, unless named),
 //! `LoginGraceTime` (120), `LogLevel`, `MaxAuthTries` (6), `MaxStartups`
 //! (10:30:100), `PasswordAuthentication` (`no` unless a line says `yes`,
-//! R-px112-2: burrowd's default is key-only, `sshd`'s is `yes`),
-//! `PermitTTY` (yes or no, `yes` by default as `sshd`'s; bw06),
-//! `PermitRootLogin` (`no` only, R-bw04-3), `PidFile`, `Port`
-//! (22), `RekeyLimit`, `SetEnv` (px116: none; see below), `StrictModes`
+//! burrowd's default is key-only, `sshd`'s is `yes`),
+//! `PermitTTY` (yes or no, `yes` by default as `sshd`'s),
+//! `PermitRootLogin` (`no` only), `PidFile`, `Port`
+//! (22), `RekeyLimit`, `SetEnv` (none; see below), `StrictModes`
 //! (yes); and the keywords whose one value
 //! is burrowd's: `KbdInteractiveAuthentication
 //! no` (and its alias `ChallengeResponseAuthentication`),
@@ -46,7 +46,7 @@
 //! is `config_unsupported`; a keyword it does not list is `config_unknown`.
 //! Every refusal names the file and line; burrowd exits 1, as `sshd` does.
 //!
-//! **`SetEnv`** (px116, `sshd_config(5)`, held to the pinned `sshd`'s `-T`,
+//! **`SetEnv`** (`sshd_config(5)`, held to the pinned `sshd`'s `-T`,
 //! `-t` and sessions): `NAME=VALUE` arguments split on blanks, double quotes
 //! around a whole argument or part of one, an argument that starts with `#`
 //! ending the list, an empty value allowed. As for any keyword the first
@@ -76,10 +76,10 @@ pub struct Settings {
     authorized_files: str,
     strict_modes: bool,
     password_auth: bool,
-    /// bw06: `PermitTTY` (yes by default, as `sshd`).
+    /// `PermitTTY` (yes by default, as `sshd`).
     permit_tty: bool,
     accept_env: List[str],
-    /// px116: `SetEnv`'s `NAME=VALUE` entries, in order, one per name.
+    /// `SetEnv`'s `NAME=VALUE` entries, in order, one per name.
     set_env: List[str],
     rekey_bytes: int,
     rekey_seconds: int,
@@ -518,7 +518,7 @@ pub struct Words {
     ok: bool,
 }
 
-/// `text` split as `sshd_config(5)`'s arguments (px116, measured against the
+/// `text` split as `sshd_config(5)`'s arguments (measured against the
 /// pinned `sshd`): on blanks, a double-quoted run taken whole, its quotes
 /// dropped, inside or around an argument (`A="x y"` and `"A=x y"` alike);
 /// an unquoted argument that starts with `#` ends the list.
@@ -580,7 +580,7 @@ fn named(entries: List[str], name: str) -> int {
     -1
 }
 
-// px116: one SetEnv line: every argument NAME=VALUE, or the line refused;
+// One SetEnv line: every argument NAME=VALUE, or the line refused;
 // with `keep` (the first line), the first value of each name kept.
 fn set_env(mut s: Settings, value: str, origin: str, keep: bool) {
     let w = words(value)
@@ -618,7 +618,7 @@ fn put_env(mut entries: List[str], entry: str) {
     }
 }
 
-/// A session's environment (px116): `base` (burrowd's defaults), then
+/// A session's environment: `base` (burrowd's defaults), then
 /// `accepted` (the client's `env` names AcceptEnv took), then `set_vars` (SetEnv's
 /// entries), then `late` (`SSH_CONNECTION`, and a forced command's
 /// `SSH_ORIGINAL_COMMAND`), each `NAME=VALUE` replacing an earlier entry of
@@ -782,7 +782,7 @@ pub fn parse_args(args: List[str]) -> Settings {
 
 /// The addresses to listen on, as `host:port` endpoints (IPv6 bracketed):
 /// each `ListenAddress` with its own port or `Port`'s; with none,
-/// loopback alone (R-bw04-6).
+/// loopback alone, burrowd's default.
 pub fn endpoints(s: Settings) -> List[str] {
     var out = List[str]()
     if s.listen.len == 0 {
@@ -844,7 +844,7 @@ pub fn effective(s: Settings) -> List[str] {
     if env != "" {
         (mut out).push("acceptenv {env}")
     }
-    // px116: one line per variable, as `sshd -T` prints SetEnv.
+    // One line per variable, as `sshd -T` prints SetEnv.
     for e in s.set_env {
         (mut out).push("setenv {e}")
     }

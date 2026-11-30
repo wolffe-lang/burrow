@@ -1,6 +1,6 @@
 //! member: false
 
-// px112: burrowd's passwords (src/spass). An /etc/shadow line read as
+// burrowd's passwords (src/spass). An /etc/shadow line read as
 // shadow(5) has it; the account's state for every method (`!` locks it,
 // sshd(8); an expiry or an inactive period past ends it); the password's
 // state (unset, empty, another method, over the cap, expired); the check,

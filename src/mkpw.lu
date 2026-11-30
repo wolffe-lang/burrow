@@ -2,7 +2,7 @@
 
 // mkpw — a row program, never installed: the `$7$` string (wolf-std's
 // scrypt in crypt(5)'s form, std.x.crypto.passwd) of the password on its
-// standard input, for the password rows' /etc/shadow lines (px112).
+// standard input, for the password rows' /etc/shadow lines.
 //
 //   mkpw [NLOG2 R P] < PASSWORD
 //

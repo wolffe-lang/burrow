@@ -1,6 +1,6 @@
 //! member: false
 
-// px133: burrowd's login records (src/utmp): utmp(5)'s 384 bytes field by field, sshd's
+// burrowd's login records (src/utmp): utmp(5)'s 384 bytes field by field, sshd's
 // `ut_id` rule, a pty's line, the address's bytes, and how a session's end is told from
 // burrowd's words for it.
 use utmp

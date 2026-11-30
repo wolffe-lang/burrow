@@ -1,6 +1,6 @@
 //! member: true
 //!
-//! burrow.spass — burrowd's passwords (px112): an account's `/etc/shadow`
+//! burrow.spass — burrowd's passwords: an account's `/etc/shadow`
 //! line read as shadow(5) has it, what it says about the account and its
 //! password, and the check, with no I/O. The monitor reads the file (as
 //! root) and decides with these; the check itself runs in a short-lived

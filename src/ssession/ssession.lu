@@ -7,11 +7,11 @@
 //!
 //! **The command** runs as `sshd(8)` describes (LOGIN PROCESS): the user's
 //! login shell with `-c` and the command, leading a session of its own with
-//! no controlling terminal (bw06; px112 gave it a process group), in the
+//! no controlling terminal (and a process group of its own), in the
 //! user's home directory, with
 //! the environment the caller built (HOME, USER, LOGNAME, SHELL, PATH,
 //! MAIL, SSH_CONNECTION, SSH_ORIGINAL_COMMAND under a forced command), the
-//! `env` names the channel accepted and (px116) the configuration's
+//! `env` names the channel accepted and the configuration's
 //! `SetEnv` variables, which replace the defaults and the accepted names
 //! but never SSH_CONNECTION or SSH_ORIGINAL_COMMAND
 //! (`sconfig.environment`, one entry per name). It is a `fork` of this process
@@ -23,10 +23,10 @@
 //! as the pinned `sshd`'s session ends (measured; LOGIN PROCESS, step 3;
 //! root, who could pass, never logs in).
 //!
-//! **The shell** (px112; RFC 4254 §6.5 `shell`, sshd(8) LOGIN PROCESS step
+//! **The shell** (RFC 4254 §6.5 `shell`, sshd(8) LOGIN PROCESS step
 //! 9): with no command the user's shell runs as a login shell, `argv[0]`
 //! its base name after `-` (`-sh`), no `-c`, its stdin the channel's, on
-//! the pty when the channel has one (bw06). A forced command (`command=`) runs in its
+//! the pty when the channel has one. A forced command (`command=`) runs in its
 //! place, as for `exec` (sshd(8): it "applies to shell, command or
 //! subsystem execution"), with no SSH_ORIGINAL_COMMAND, there being no
 //! command to carry. When the client's `pty-req` was refused, burrowd's
@@ -34,7 +34,7 @@
 //! no terminal (`no_pty_text`); a command after a refused pty gets none,
 //! as through `sshd` with `PermitTTY no`.
 //!
-//! **A pty** (bw06; RFC 4254 §6.2, §6.7): where the channel allows one
+//! **A pty** (RFC 4254 §6.2, §6.7): where the channel allows one
 //! (`Plan.pty`: `PermitTTY` and the key's options), a `pty-req` is served
 //! here: the pty opened (`src/ptyhost`), sized, and the client's modes set
 //! on its master (one the host lacks passed over), SUCCESS; or, the host
@@ -81,10 +81,10 @@ pub struct Plan {
     command: str,
     forced: bool,
     env: List[str],
-    /// px116: the configuration's `SetEnv` entries, `NAME=VALUE`.
+    /// The configuration's `SetEnv` entries, `NAME=VALUE`.
     set_env: List[str],
     verbose: int,
-    /// bw06: the channel may grant a pty (`PermitTTY` and the key's options).
+    /// The channel may grant a pty (`PermitTTY` and the key's options).
     pty: bool,
     /// Only the one-process row program: the command's process takes the
     /// account's ids (`set_ids`) before its exec, the session staying root.
@@ -92,7 +92,7 @@ pub struct Plan {
     uid: int,
     gid: int,
     groups: List[int],
-    /// px133: the pipe to the monitor (fd -1: none), told the pty's name and
+    /// The pipe to the monitor (fd -1: none), told the pty's name and
     /// the program's pid when the program starts on a pty (`pipe.k_pty`), so
     /// the monitor writes the session's login record.
     notify: fs.File,
@@ -120,7 +120,7 @@ struct Running {
     out_eof: bool,
     err_eof: bool,
     status: int,
-    /// bw06: a pty was granted; `master` is open until `pty_open` goes
+    /// A pty was granted; `master` is open until `pty_open` goes
     /// false, and the program's stdin and stdout are it.
     pty: bool,
     pty_open: bool,
@@ -130,7 +130,7 @@ struct Running {
     slave: List[byte],
 }
 
-// px133: the monitor told that the program runs on a pty: its slave's path
+// The monitor told that the program runs on a pty: its slave's path
 // and the program's pid (`pipe.k_pty`).
 fn tell_pty(p: Plan, r: Running) {
     let pid = process.pid(r.child) else -1
@@ -166,7 +166,7 @@ fn none_running() -> Running {
     }
 }
 
-// bw07 (burrow#25): in the program's child, before its exec, every signal
+// burrow#25: in the program's child, before its exec, every signal
 // burrowd does not own back to its default, as `sshd` gives it: an ignored
 // disposition survives `fork` and `exec`, and burrowd started by a shell
 // without job control (`burrowd … &`) has SIGINT and SIGQUIT ignored. The
@@ -183,10 +183,10 @@ fn default_signals() {
     signal.reset_one(signal.bad_syscall()) else {}
 }
 
-// The program's environment: px116's order (burrowd's defaults, the
+// The program's environment, in this order (burrowd's defaults, the
 // accepted names, then SetEnv's; the pinned sshd sets SSH_CONNECTION and a
 // forced command's SSH_ORIGINAL_COMMAND after SetEnv, measured, so they
-// come last), with `pty_env` (bw06: TERM and SSH_TTY on a pty) among the
+// come last), with `pty_env` (TERM and SSH_TTY on a pty) among the
 // defaults.
 fn program_env(plan: Plan, ch: schannel.Chan, pty_env: List[str]) -> List[str] {
     let asked = str_from_utf8(ch.command) else ""
@@ -226,7 +226,7 @@ fn program_argv(plan: Plan, ch: schannel.Chan) -> List[str] {
     argv
 }
 
-// bw06: the program on the pty `tty` holds: a session of its own, the
+// The program on the pty `tty` holds: a session of its own, the
 // slave its controlling terminal and its stdin, stdout and stderr.
 fn start_on_pty(plan: Plan, ch: schannel.Chan, tty: Running) -> Running ! refuse.Refusal {
     let slave = str_from_utf8(tty.slave) else { return io }
@@ -310,9 +310,9 @@ fn start_command(plan: Plan, ch: schannel.Chan, tty: Running) -> Running ! refus
     let f = process.fork() else { return io }
     if process.is_child(f) {
         var errf = copy perr.write
-        // px112: the program leads a process group of its own, so a
+        // The program leads a process group of its own, so a
         // job-control stop it draws (a terminal it touches from the
-        // background) stops it alone, never burrowd. bw06: a session of its
+        // background) stops it alone, never burrowd. A session of its
         // own, with no controlling terminal: /dev/tty does not open, and no
         // terminal's keys, hangup or stop reach it.
         ptyhost.lead_session() else {
@@ -394,7 +394,7 @@ fn reap(mut pr: Running) -> () ! refuse.Refusal {
     // An end by a signal is -N, or -(256 + N) with a core (`poll_core`).
     let cc = process.poll_core() else { return io }
     if cc.change.changed {
-        // A stop is not an end (px112): `poll` reports a stopped program as
+        // A stop is not an end: `poll` reports a stopped program as
         // `256 + N`, and it stays the session's until it ends.
         if process.is_stopped(cc.change.status) {
             return
@@ -420,7 +420,7 @@ struct Flow {
     close_in: bool,
 }
 
-// A message for the session (px112: `transport.step` gave one): the
+// A message for the session (`transport.step` gave one): the
 // channel's answer, a command or the shell started, input kept for it.
 fn on_message(
     mut c: transport.Conn,
@@ -537,7 +537,7 @@ fn turn_once(
 ) -> bool ! refuse.Refusal {
     var moved = false
     if sock_ready(c, 0)? {
-        // At most one packet a turn (px112): a transport message (a PING,
+        // At most one packet a turn: a transport message (a PING,
         // an IGNORE, a re-exchange) is handled by `step`, which gives back
         // nothing, and the turn goes on to the command's side.
         let p = transport.step(mut c)?
@@ -591,7 +591,7 @@ fn turn_once(
         }
         moved = true
     }
-    // A pty cannot be half-closed: the client's EOF leaves it open (bw06).
+    // A pty cannot be half-closed: the client's EOF leaves it open.
     if pr.in_open && flow.close_in && pending.len == 0 && !pr.pty {
         var w = copy pr.stdin
         fs.close(take w) else {}
@@ -646,7 +646,7 @@ fn turn_once(
         }
     }
     reap(mut pr)?
-    // bw06: on a pty the program's end is the session's: what the master
+    // On a pty the program's end is the session's: what the master
     // still holds is read, and once it stays quiet 20 ms (a child that
     // ignores SIGHUP may still hold the slave) the master is closed.
     if pr.pty && pr.pty_open && !pr.running && !pr.out_eof && !out_moved && room > 0 {
@@ -783,7 +783,7 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
 }
 
 /// The line a shell's session starts with on stderr when the client's
-/// `pty-req` was refused (px112): burrowd has no ptys yet.
+/// `pty-req` was refused: burrowd has no ptys yet.
 pub fn no_pty_text() -> str {
     "burrowd: no pty here: this shell runs without a terminal (no line editing, no job control)\n"
 }

@@ -40,7 +40,7 @@ fn head(user: str, service: str, method: str) -> List[byte] {
     p
 }
 
-// px112: a password request (RFC 4252 §8): FALSE and the password.
+// A password request (RFC 4252 §8): FALSE and the password.
 fn password_req(user: str, password: str) -> List[byte] {
     var p = head(user, "ssh-connection", "password")
     wire.put_bool(mut p, false)
@@ -149,7 +149,7 @@ fn main() {
             back.home == a.home &&
             back.groups.len == a.groups.len,
     )
-    // px112: the password method. A check parses to its bytes; a change
+    // The password method. A check parses to its bytes; a change
     // (TRUE, the old and the new) is marked; anything after them, or a
     // missing one, is malformed.
     let pq = req(password_req("burrowtest", "unit-password"))

@@ -1,7 +1,7 @@
 //! member: true
 //!
 //! burrow.ttymodes — RFC 4254 §8's encoded terminal modes, as a client's
-//! `pty-req` carries them, with RFC 8160's IUTF8 (bw06). Pure: no I/O.
+//! `pty-req` carries them, with RFC 8160's IUTF8. Pure: no I/O.
 //!
 //! **The stream** is opcode and argument pairs: an opcode byte, then for
 //! opcodes 1 to 159 one uint32. `TTY_OP_END` (0) ends it; an opcode from 160

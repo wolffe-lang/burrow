@@ -1,13 +1,13 @@
 //! member: true
 //!
 //! burrow.worker — burrowd's worker: the unprivileged process that parses
-//! every byte a client sends before authentication (R-bw04-2). After
+//! every byte a client sends before authentication. After
 //! `transport.serve` it runs the service request (RFC 4253 §10:
 //! `ssh-userauth` only) and authentication (RFC 4252, `src/sauth`),
 //! asking the monitor, over two pipes, what only the monitor may decide:
 //! whether a key is authorized for the user (`query`) and whether a
 //! signature verifies over the session identifier the monitor signed
-//! (`verify`), and, with passwords on (px112), whether a password opens
+//! (`verify`), and, with passwords on, whether a password opens
 //! the account (`password`: the worker parses it and hands it over; the
 //! monitor alone reads /etc/shadow). It holds no host key, reads no
 //! user's file, and cannot become anyone.
@@ -30,7 +30,7 @@ pub struct Authed {
 }
 
 /// Whom the worker asks. burrowd's worker asks the monitor over `to` and
-/// `from`; the one-process row program (R-bw04-2's (B), never installed)
+/// `from`; the one-process row program (never installed)
 /// decides in place (`local`), from the passwd and group text, the
 /// `AuthorizedKeysFile` setting and StrictModes, with the same `mon` checks
 /// the monitor runs.
@@ -70,7 +70,7 @@ fn ask(
     session_id: List[byte],
 ) -> bool ! refuse.Refusal {
     if a.local && kind == pipe.k_password() {
-        // The one-process row program (R-bw04-2's (B), measurement only)
+        // The one-process row program (measurement only)
         // checks no password.
         return false
     }

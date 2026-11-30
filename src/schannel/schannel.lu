@@ -15,8 +15,8 @@
 //! failed".
 //!
 //! **Requests on the channel** (§5.4): `env` (§6.4) for the names burrowd
-//! accepts (R-bw04-4: `GIT_PROTOCOL` only) before the program starts;
-//! `exec` or `shell` (§6.5) once, whichever comes first (px112: the shell
+//! accepts (`GIT_PROTOCOL` only) before the program starts;
+//! `exec` or `shell` (§6.5) once, whichever comes first (the shell
 //! runs with no pty); `eow@openssh.com` (`PROTOCOL` §2.1: the client takes
 //! no more output, so the session sends none; its data is still the
 //! program's input; on a pty taken and ignored); `break` taken and ignored.
@@ -25,7 +25,7 @@
 //! before the client's EOF or CLOSE and never on a pty, and only to a client
 //! whose softwareversion begins `OpenSSH_` or `burrow_` (`tells_eow`).
 //!
-//! **A pty** (bw06; §6.2, §6.7, §8): `pty-req` is parsed (TERM, the size in
+//! **A pty** (§6.2, §6.7, §8): `pty-req` is parsed (TERM, the size in
 //! characters and pixels, the encoded modes, `src/ttymodes`) and, where the
 //! session allows one (`allow_pty`: `PermitTTY` and the key's options), handed
 //! to the session (`Step.pty`), which opens the pty and answers (`grant_pty`,
@@ -82,7 +82,7 @@ pub fn local_max() -> int {
     32768
 }
 
-/// Whether `name` is an `env` name burrowd accepts (R-bw04-4).
+/// Whether `name` is an `env` name burrowd accepts.
 pub fn env_accepted(name: str) -> bool {
     name == "GIT_PROTOCOL"
 }
@@ -98,11 +98,11 @@ pub struct Chan {
     consumed: int,
     started: bool,
     command: List[byte],
-    /// The program is the login shell (`shell`), not a command (px112).
+    /// The program is the login shell (`shell`), not a command.
     shell: bool,
     /// A `pty-req` was refused on this channel.
     pty_asked: bool,
-    /// The session may grant a pty (bw06: `PermitTTY`, the key's options).
+    /// The session may grant a pty (`PermitTTY`, the key's options).
     pty_allowed: bool,
     /// A pty was granted: the program runs on it.
     pty: bool,
@@ -235,10 +235,10 @@ pub struct Step {
     start: bool,
     want_reply: bool,
     close_input: bool,
-    /// bw06: a `pty-req` for the session to serve (the request is in the
+    /// A `pty-req` for the session to serve (the request is in the
     /// channel; the session answers it, `want_reply` saying whether).
     pty: bool,
-    /// bw06: a new size for the session's pty (in the channel).
+    /// A new size for the session's pty (in the channel).
     resize: bool,
     info: str,
 }
@@ -256,24 +256,24 @@ fn nothing() -> Step {
     }
 }
 
-/// bw06: the session may grant a pty on this channel.
+/// The session may grant a pty on this channel.
 pub fn allow_pty(mut ch: Chan) {
     ch.pty_allowed = true
 }
 
-/// bw06: the session opened the pty the last `pty-req` asked for.
+/// The session opened the pty the last `pty-req` asked for.
 pub fn grant_pty(mut ch: Chan) {
     ch.pty = true
 }
 
-/// bw06: the session could not give the pty the last `pty-req` asked for;
+/// The session could not give the pty the last `pty-req` asked for;
 /// `why` names it in the log, and a shell after it says it has none.
 pub fn refuse_pty(mut ch: Chan, why: str) {
     ch.pty_asked = true
     refuse_name(mut ch, why)
 }
 
-/// bw06: the TERM the client sent with its pty ("" for none).
+/// The TERM the client sent with its pty ("" for none).
 pub fn term_name(ch: Chan) -> str {
     str_from_utf8(ch.term) else ""
 }

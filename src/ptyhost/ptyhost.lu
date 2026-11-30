@@ -1,7 +1,7 @@
 //! member: true
 //!
 //! burrow.ptyhost — the one place burrowd reaches the host's pseudo-terminals
-//! and new sessions (bw06), over wolf-std's (sc81: `term.open_pty`,
+//! and new sessions, over wolf-std's (sc81: `term.open_pty`,
 //! `term.pty_name`, `term.set_size`, `term.set_attr`, `term.open_controlling`,
 //! `process.lead_session`). A session's holder opens the pty, sizes it and
 //! sets the client's modes on the master; the program's child leads a session

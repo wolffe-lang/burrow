@@ -1,6 +1,6 @@
 //! member: false
 
-// bw06: RFC 4254 §8's encoded terminal modes, decoded. Opcode and uint32
+// RFC 4254 §8's encoded terminal modes, decoded. Opcode and uint32
 // pairs end at TTY_OP_END (0); an opcode from 160 stops the parse, the
 // rest ignored; a value cut short is malformed; a stream with no
 // TTY_OP_END ends where it ends.

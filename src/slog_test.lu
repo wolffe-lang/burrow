@@ -1,7 +1,7 @@
 //! member: false
 
 // B5: the log line, its cleaning of a hostile user name, UTC times; the
-// client's address from linux's /proc/net tables (R-bw04-7); the pipe
+// client's address from linux's /proc/net tables; the pipe
 // frames between burrowd's processes.
 use peer
 use pipe

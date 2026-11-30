@@ -6,13 +6,13 @@
 //           [-h host_key_file] [-o option] [-p port]
 //
 // The flags and the configuration are a subset of sshd(8)'s and
-// sshd_config(5)'s (src/sconfig, R-bw04-1). Key-only: publickey with
+// sshd_config(5)'s (src/sconfig). Key-only: publickey with
 // ssh-ed25519 against authorized_keys under StrictModes; one session
-// channel per connection, commands only; root refused always (R-bw04-3);
-// GIT_PROTOCOL the one env name taken (R-bw04-4); loopback unless a
-// ListenAddress names another (R-bw04-6).
+// channel per connection, commands only; root refused always;
+// GIT_PROTOCOL the one env name taken; loopback unless a
+// ListenAddress names another.
 //
-// The processes (R-bw04-2): the listener never holds the host key's
+// The processes (pre-authentication isolation): the listener never holds the host key's
 // private half; for each connection a monitor (root) forks the worker
 // (the unprivileged account `burrowd`, which parses everything the client
 // sends before authentication) and the holder (which becomes the user's

@@ -2,7 +2,7 @@
 
 // B5: burrowd's command line and configuration: sshd_config(5)'s defaults,
 // first value wins with the command line first, loopback by default
-// (R-bw04-6), `-T`'s lines, and every refusal by name.
+// (burrowd's own), `-T`'s lines, and every refusal by name.
 use sconfig
 
 fn args(s: str) -> List[str] {
@@ -102,7 +102,7 @@ fn main() {
             fixed.rekey_bytes == 262144,
     )
     // Refusals by name.
-    // px112: PasswordAuthentication takes yes or no, no by default, and
+    // PasswordAuthentication takes yes or no, no by default, and
     // -T says which.
     assert(!d.password_auth && has(t, "passwordauthentication no"))
     let pw = file("PasswordAuthentication yes\n")
@@ -113,7 +113,7 @@ fn main() {
     )
     assert(refused(file("PasswordAuthentication maybe\n")) == "config_unsupported")
     assert(!file("PasswordAuthentication no\nPasswordAuthentication yes\n").password_auth)
-    // bw06: PermitTTY takes yes or no, yes by default (as sshd), and -T says which.
+    // PermitTTY takes yes or no, yes by default (as sshd), and -T says which.
     assert(d.permit_tty && has(t, "permittty yes"))
     let tty_no = file("PermitTTY no\n")
     assert(
@@ -141,7 +141,7 @@ fn main() {
     assert(refused(sconfig.parse_args(args("-Z"))) == "option_unknown")
     assert(refused(sconfig.parse_args(args("-p"))) == "usage")
     assert(refused(sconfig.parse_args(args("extra"))) == "usage")
-    // px116: SetEnv (sshd_config(5)), held to the pinned sshd's -T and -t:
+    // SetEnv (sshd_config(5)), held to the pinned sshd's -T and -t:
     // the first line wins, and in it the first value of a name; quotes
     // around a whole argument or part of one; `#` ends the list.
     let se = file("SetEnv A=1 \"B=x y\" C=\"p q\" A=2 E= # c\nSetEnv D=3\n")

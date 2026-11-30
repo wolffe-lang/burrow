@@ -6,7 +6,7 @@
 //!
 //! wolf-std has no peer address (wolf-std#140; `std.net` reports a
 //! listener's local port alone). So on linux burrowd reads the kernel's
-//! table instead (R-bw04-7): `/proc/self/fd` names the process's sockets
+//! table instead: `/proc/self/fd` names the process's sockets
 //! (`socket:[INODE]`), and `/proc/net/tcp` and `tcp6` hold each socket's
 //! local and remote address and port by inode. The monitor, which has
 //! closed its copy of the listener, holds one connected socket on the

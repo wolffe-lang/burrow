@@ -15,7 +15,7 @@
 //! (answered with PONG) and DISCONNECT (the `disconnected` refusal).
 //! The session loops (`src/session`, `src/ssession`) use `write`, which
 //! sends without first reading what has arrived, `buffered`, `try_next`
-//! and `step` (px112): at most one packet, a transport message handled
+//! and `step`: at most one packet, a transport message handled
 //! and nothing given back, so a peer's IGNORE, PING or re-exchange never
 //! holds a session's turn while the peer waits for that session's bytes.
 //!
@@ -818,7 +818,7 @@ fn on_packet(mut c: Conn, p: List[byte]) -> List[byte] ! refuse.Refusal {
     if t == refuse.msg_kexinit() {
         if c.server && !c.authed {
             // The pinned sshd's answer to a re-exchange before user
-            // authentication (bw01's finding): UNIMPLEMENTED, naming the
+            // authentication (measured): UNIMPLEMENTED, naming the
             // KEXINIT by its sequence number (RFC 4253 §11.4).
             var u = List[byte]()
             wire.put_u8(mut u, refuse.msg_unimplemented())
@@ -880,7 +880,7 @@ pub fn next(mut c: Conn) -> List[byte] ! refuse.Refusal {
     }
 }
 
-/// At most one packet (px112): a message a re-exchange kept, else one
+/// At most one packet: a message a re-exchange kept, else one
 /// packet read (the socket being readable) and handled. A transport
 /// message gives back the empty list; anything else is the message for
 /// the layer above.

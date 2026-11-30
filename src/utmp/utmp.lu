@@ -1,6 +1,6 @@
 //! member: true
 //!
-//! burrow.utmp — burrowd's login records (px133): a session with a pty in
+//! burrow.utmp — burrowd's login records: a session with a pty in
 //! /var/run/utmp and /var/log/wtmp when it starts and when it ends, and each
 //! refused password in /var/log/btmp, as OpenSSH's sshd writes them (utmp(5);
 //! sshd's records measured black box: docs/SOURCES.md), so

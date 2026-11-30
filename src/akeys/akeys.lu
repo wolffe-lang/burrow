@@ -15,7 +15,7 @@
 //! line naming the offered key decides (`find`): `command="…"` is honoured
 //! (the forced command; the client's goes to `SSH_ORIGINAL_COMMAND`);
 //! `no-pty` and `restrict` refuse the key a pty and `pty` grants it again,
-//! left to right (bw06, `sshd(8)`: `pty` "permits tty allocation previously
+//! left to right (`sshd(8)`: `pty` "permits tty allocation previously
 //! disabled by the restrict option"); `no-port-forwarding`,
 //! `no-agent-forwarding`, `no-X11-forwarding` and `no-user-rc` are taken,
 //! since burrowd allows none of those anyway. Any other option (`from=`,
@@ -41,7 +41,7 @@ pub struct Found {
     /// The line's `command="…"`, when `has_command`.
     command: str,
     has_command: bool,
-    /// bw06: the key may have a pty (no `no-pty`, or `pty` after `restrict`).
+    /// The key may have a pty (no `no-pty`, or `pty` after `restrict`).
     pty: bool,
     /// Why the first line naming the key admits nothing ("" when ok or
     /// when no line names it).

@@ -223,7 +223,7 @@ fn apply(
     }
 }
 
-// At most one packet (px112): a transport message (an IGNORE, a PING, a
+// At most one packet: a transport message (an IGNORE, a PING, a
 // re-exchange the server started) is handled by `step`, which gives back
 // nothing, so a turn goes on to standard input after it.
 fn pump(mut c: transport.Conn, mut ch: channel.Chan, plan: Plan) -> () ! refuse.Refusal {
@@ -573,7 +573,7 @@ pub fn run(
             restore(mut t)
             if plan.explicit {
                 // -t, -tt, RequestTTY yes or force: ssh gives up there,
-                // the command never asked for (dev4's tty-restore, bw06).
+                // the command never asked for (dev4's tty-restore).
                 t.closed = true
                 transport.disconnect(mut c, 11, "disconnected by user")
                 return 255

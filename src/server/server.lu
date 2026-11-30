@@ -2,8 +2,8 @@
 //!
 //! burrow.server — burrowd itself (src/burrowd.lu is its entry): the
 //! listener, and for each connection the monitor, the worker and the holder
-//! that becomes the user's session (R-bw04-2's (A)). `run` with
-//! `one_process` true is R-bw04-2's (B) instead, one root process per
+//! that becomes the user's session (the separated processes). `run` with
+//! `one_process` true is the one-process form instead, one root process per
 //! connection until the command starts: only the row program
 //! `rows/burrowd-oneproc` (src/oneproc.lu, never installed or built
 //! `--static`) asks for it, to measure what (A) costs; burrowd never does.
@@ -63,12 +63,12 @@ fn stamp() -> str {
     slog.utc(time.unix_ms() / 1000)
 }
 
-// px133: the client's address for a login record, "" when burrowd does not know it.
+// The client's address for a login record, "" when burrowd does not know it.
 fn client_host(ends: peer.Ends) -> str {
     if ends.client.addr == "UNKNOWN" then "" else ends.client.addr
 }
 
-// px133: a decimal's value, -1 for anything else.
+// A decimal's value, -1 for anything else.
 fn digits(s: str) -> int {
     if s.len == 0 {
         return -1
@@ -189,7 +189,7 @@ fn read_or(path: str) -> str {
 // ---- the worker: unprivileged, every byte before authentication.
 
 // sshd's DISCONNECT text where it has one for the same condition
-// (R-bw04-5), else burrowd's own.
+// (notes/the-server.md), else burrowd's own.
 fn disconnect_text(name: str, detail: str) -> str {
     if name == "auth_tries_exceeded" {
         return "Too many authentication failures"
@@ -299,7 +299,7 @@ fn runtime_dir_ok(path: str, uid: int) -> bool {
     info.kind == 1 && info.uid == uid && info.mode == 0o700
 }
 
-// px112: burrowd leads a process group of its own, away from the group that
+// burrowd leads a process group of its own, away from the group that
 // started it (on PAX, the boot hook's, in pid 1's session with the console as
 // its terminal), so that no job-control stop meant for another group stops the
 // listener. A person who ran `burrowd -D` at a prompt keeps it in the
@@ -405,7 +405,7 @@ fn holder_main(
     process.exit(0)
 }
 
-// ---- passwords (px112): one check at a time across the server.
+// ---- passwords: one check at a time across the server.
 
 // The token pipe: the listener puts one byte in it at start; a monitor takes
 // the byte before it forks a checker and puts it back after reaping it, and
@@ -599,7 +599,7 @@ fn monitor_main(
     pipe.send(mut to_w, pipe.k_key(), kf) else {}
     let passwd = read_or("/etc/passwd")
     let group = read_or("/etc/group")
-    // px112: /etc/shadow, as root only (never in the worker or the holder,
+    // /etc/shadow, as root only (never in the worker or the holder,
     // both forked before it is read): the account's state for every method
     // and its password for the `password` one.
     let shadow = if pre.root then read_or("/etc/shadow") else ""
@@ -692,7 +692,7 @@ fn monitor_main(
             }
             answer(mut to_w, ok)
         } else if fr.kind == pipe.k_password() {
-            // px112: the account's state, then its password's, then the
+            // The account's state, then its password's, then the
             // check: against the account's field, or, for any refusal, the
             // dummy at the shipped cost, so every FAILURE costs one hash.
             let user = pipe.text(fr, 0)
@@ -739,7 +739,7 @@ fn monitor_main(
                 verdict_pty = true
             } else {
                 line.outcome = why
-                // px133: a refused password in btmp, the user as the client sent it.
+                // A refused password in btmp, the user as the client sent it.
                 if pre.root {
                     let _b = utmp.failed(env.pid(), user, client_host(ends))
                 }
@@ -781,13 +781,13 @@ fn monitor_main(
         (mut f).push(wire.bytes_of(if verdict_forced then "1" else "0"))
         (mut f).push(wire.bytes_of(verdict_cmd))
         (mut f).push(state)
-        // bw06: field 9, whether this login may have a pty (the key's options).
+        // Field 9, whether this login may have a pty (the key's options).
         (mut f).push(wire.bytes_of(if verdict_pty then "1" else "0"))
         pipe.send(mut to_h, pipe.k_go(), f) else {}
         line.outcome = "ok"
         line.user = authed_user
         line.key = if authed_blob.len == 0 then "password" else fingerprint(authed_blob)
-        // px133: a session on a pty is a login record (src/utmp), written here, as root.
+        // A session on a pty is a login record (src/utmp), written here, as root.
         var ut_line = ""
         var ut_pid = -1
         loop {
@@ -837,7 +837,7 @@ fn monitor_main(
     process.exit(0)
 }
 
-// ---- R-bw04-2's (B), for the measurement only: one root process per
+// ---- The one-process form, for the measurement only: one root process per
 // connection, the host key in it, the command forked as the user.
 
 fn oneproc_main(
@@ -939,7 +939,7 @@ struct Live {
     child: process.Child,
     status: fs.File,
     authed: bool,
-    // px112: password-check tokens this monitor took and has not put back.
+    // Password-check tokens this monitor took and has not put back.
     tokens: int,
 }
 
@@ -1005,7 +1005,7 @@ pub fn run(args: List[str], one_process: bool) -> int {
         pre.uid = u.uid
         pre.gid = u.gid
     }
-    // px112: only root reads /etc/shadow, so a password needs burrowd run as
+    // Only root reads /etc/shadow, so a password needs burrowd run as
     // root (which burrowd never is on macOS).
     if s.password_auth && !root {
         return fail(
@@ -1064,7 +1064,7 @@ pub fn run(args: List[str], one_process: bool) -> int {
     }
     signal.listen(signal.child()) else {}
     signal.ignore(signal.broken_pipe()) else {}
-    // px112: the password checks' one token.
+    // The password checks' one token.
     var tk = no_token()
     if s.password_auth {
         let tp = process.pipe() else {

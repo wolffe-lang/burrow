@@ -14,7 +14,7 @@
 //! `publickey` with another algorithm than `ssh-ed25519` too
 //! (`auth_key_unsupported`).
 //!
-//! **Passwords, when the configuration says so** (px112,
+//! **Passwords, when the configuration says so** (with
 //! `PasswordAuthentication yes`): the list is `publickey,password`, and a
 //! `password` request (§8) is parsed: FALSE and the password is a check
 //! the monitor decides (`password`); TRUE with an old and a new password
@@ -191,7 +191,7 @@ pub struct State {
     last_blob: List[byte],
     /// Methods refused, in order, for the log.
     refused: List[str],
-    /// Whether the `password` method is on (px112).
+    /// Whether the `password` method is on.
     password: bool,
 }
 

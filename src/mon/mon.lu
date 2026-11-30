@@ -13,7 +13,7 @@
 //! MaxStartups).
 //!
 //! **What only the monitor decides.** Whether an account may log in
-//! (`account`: in passwd, not root, R-bw04-3), whether a key is authorized
+//! (`account`: in passwd, not root), whether a key is authorized
 //! (`check_key`: `authorized_keys` under StrictModes, `src/akeys`), and
 //! whether a signature verifies (`verify`): the signed data is rebuilt here
 //! from the session identifier the monitor itself signed (`auth.signed_data`,
@@ -83,7 +83,7 @@ pub fn self_account() -> Account {
 }
 
 /// The account `user` may log in as: from passwd and group as root (root
-/// refused always, R-bw04-3); without root the running user alone. uid -1
+/// refused always); without root the running user alone. uid -1
 /// (and the name `root` for root's refusal) when there is none.
 pub fn account_for(root: bool, passwd: str, group: str, user: str) -> Account {
     let none = Account { name: "", uid: -1, gid: -1, home: "", shell: "", groups: List[int]() }
@@ -108,7 +108,7 @@ pub struct Verdict {
     ok: bool,
     command: str,
     has_command: bool,
-    /// bw06: the key may have a pty.
+    /// The key may have a pty.
     pty: bool,
     /// Why not, for the log ("" when ok, or no line names the key).
     why: str,
