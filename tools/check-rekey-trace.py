@@ -35,11 +35,17 @@ def hooks():
 
 
 def source_unchanged():
-    # The client's pin is the re-ping traffic routine (burrow#18) with its trace
-    # lines removed; before it, aab6fbb1f260ea426ef515e7ce553026344e2efb97c4903755ebb79d2dbe7421.
+    # Each pin is its file with the trace lines removed. A change to either file
+    # outside its trace lines moves the pin here, in the same change, and keeps
+    # the digest before it below.
+    # The client's pin is `~` and the user name from the account's passwd line
+    # (burrow#76); before it, after a readable identity file passed over (burrow#72)
+    # and the identity-file warning ending in LF (burrow#69), none of which moved
+    # the pin, 4f5229a8e31c23d11831bc7ac81fda6c8de478cb8f3bf3029fa0b7ca0953ce5f: the
+    # re-ping traffic routine (burrow#18); before it, aab6fbb1f260ea426ef515e7ce553026344e2efb97c4903755ebb79d2dbe7421.
     # The transport's is the queued PONG during its own exchange (burrow#55);
     # before it, fe698cf4d4481ec05bfd1546a3d1e09fb39844e0ee34995371c9b1900c0b0e89.
-    expected={'src/burrow.lu':'4f5229a8e31c23d11831bc7ac81fda6c8de478cb8f3bf3029fa0b7ca0953ce5f',
+    expected={'src/burrow.lu':'6c75313675876021d4f297db4c955b34070054867d3c65f6394079dd9b6d713a',
               'src/transport/transport.lu':'b7838725154abf904eac49d7bbae22db1357dd40526f75002caf3e47e5367a98'}
     for name,want in expected.items():
         source=(ROOT/name).read_text()
@@ -48,7 +54,8 @@ def source_unchanged():
         source=re.sub(r'^ +(?:transport\.)?rekey_trace\([^\n]*\)\n','',source,flags=re.M)
         if name.startswith('src/transport/'):
             source=source.replace('use std.env\n','',1)
-        assert hashlib.sha256(source.encode()).hexdigest()==want,'non-trace protocol source changed: '+name
+        got=hashlib.sha256(source.encode()).hexdigest()
+        assert got==want,f'non-trace protocol source changed: {name} (sha256 {got} without its trace lines, pinned {want}); a change outside trace lines moves the pin in tools/check-rekey-trace.py'
 
 
 def gate():
