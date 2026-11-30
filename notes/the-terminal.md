@@ -215,7 +215,7 @@ development-only plant: `lead_group` in place of `lead_session`, which turns `se
 
 ### 8. The two probes, predicted
 
-**Part S, wolf-std alone** (`notes/bw06/probe/ptyprobe.lu`, the pinned toolchain; linux in the pinned
+**Part S, wolf-std alone** (`notes/the-terminal/probe/ptyprobe.lu`, the pinned toolchain; linux in the pinned
 container as root and as the rows' account, and macOS): `/dev/ptmx` opens (mode 3) and is a terminal; its
 size reads 0 0; its mode reads. linux: `/proc/self/fdinfo` names the slave's index; the slave's open fails
 (`io`, EIO 5), since std cannot unlock it. macOS: std names no slave.
@@ -228,7 +228,7 @@ foreground its group; the slave's size is 40 132. A shell on the slave answers `
 master reaches its INT trap (`caught INT`, status 7). After the slave's last close the master reads end
 (`io`, EIO, on linux; macOS unknown); after the master's close the slave's name is gone.
 
-**The pinned `sshd`** (`notes/bw06/probe/sshd_pty.py`, `PermitTTY yes`, `PrintMotd no`, `PrintLastLog no`):
+**The pinned `sshd`** (`notes/the-terminal/probe/sshd_pty.py`, `PermitTTY yes`, `PrintMotd no`, `PrintLastLog no`):
 
 - `ssh -tt host CMD`, stdin not a terminal: status 3; stdout `/dev/pts/N`, `TERM=unset` (low confidence:
   the client may send an empty TERM and `sshd` may set it), `SSH_TTY=/dev/pts/N`, `0 0` (a zero size
@@ -258,9 +258,9 @@ Phase 1's probes, after the prediction (`3e098c4`):
   toolchain staged by `tools/fetch-toolchain` and the oracle by `tools/fetch-oracle`. Take 1 at `54bb2ef`:
   `ptyprobe` as root and as the rows' account, `ptyprobe_ioctl`, and `sshd_pty.py`; take 2 at `94b9cb3`:
   `sshd_pty.py` again (its line count fixed) and `sshd_pty_hold.py`. Raw logs sha256 `5ff246a5…` (take 1)
-  and `2795c959…` (take 2); the probes' output is `notes/bw06/evidence/linux-probes.log`.
+  and `2795c959…` (take 2); the probes' output is `notes/the-terminal/evidence/linux-probes.log`.
 - **macOS:** an Apple M-series laptop, macOS 26.4.1 arm64, `ptyprobe` built at `efd731b`:
-  `notes/bw06/evidence/macos-probe.log`.
+  `notes/the-terminal/evidence/macos-probe.log`.
 
 **One change to a probe after the prediction:** wolf 0.2.37 refuses to build `extern "c" fn ioctl(fd: i32,
 req: u64, ...)` for aarch64-apple-darwin (E0826: "does not support C's unnamed arguments … declare a C
@@ -364,7 +364,7 @@ the new session; this branch carries the protocol half and the red rows and merg
 `PermitTTY` defaults to `yes`; `no-pty` and `restrict` refuse a pty and `restrict,pty` grants it; the session
 ends at the program's end; §8's whole vocabulary; a malformed `pty-req` is refused by name with the connection
 kept; no motd or last-login line; the system's `ssh` on the Air; both plants. What burrow asks of the wolf
-change is [bw06-wolf-needs.md](bw06-wolf-needs.md).
+change is [the-terminal-wolf-needs.md](the-terminal-wolf-needs.md).
 
 ### What is on the branch
 
@@ -410,7 +410,7 @@ At the head `844b2cb` (the protocol half; no pty at the pin):
 Development takes on the Linux build host's light slots (two CPUs, the pinned container), not records: the
 rows tip `a596082` (build, every unit test, the terminal rows and their neighbours) and the head `844b2cb`
 (`fmt` too, and more neighbours). Raw logs sha256 `0f196ab4…` and `7f1c2b5b…`; their rows and steps are
-`notes/bw06/evidence/phase2a-takes.log`.
+`notes/the-terminal/evidence/phase2a-takes.log`.
 
 - **The rows tip, as predicted:** the four unit files do not build on any machine (checked, native, lupin;
   lupin names each missing field or call); all ten terminal rows and both new hostile rows fail by name
@@ -484,7 +484,7 @@ At the head `aa0a0cf`:
 
 Development takes on the Linux build host's light slots (two CPUs, the pinned container), not records: the
 rows tip `a787eac` and the head `aa0a0cf` in one job (raw log sha256 `acae7eea…`), and the development
-plant `97babf8` (`9b5b80e4…`); their steps and rows are `notes/bw06/evidence/phase2b-takes.log`.
+plant `97babf8` (`9b5b80e4…`); their steps and rows are `notes/the-terminal/evidence/phase2b-takes.log`.
 
 - **The rows tip, as predicted:** wolf 0.2.39, lupin 0.1.61 and wolf-std `5263a1fc` staged by digest; the
   build and all 22 unit files green on the three machines with no change to burrow's code; the terminal
@@ -531,7 +531,7 @@ as on the hosted runner, `session-tty-gone` red with the hosted run's line; at t
 init and without it, and every other terminal row green as before; the record plant (`no-pty` ignored) red
 by name on `auth-no-pty` alone, as before.
 
-Scored (light slot, raw log sha256 `b5608040…`, its rows appended to `notes/bw06/evidence/phase2b-takes.log`): at
+Scored (light slot, raw log sha256 `b5608040…`, its rows appended to `notes/the-terminal/evidence/phase2b-takes.log`): at
 `a92f2c4` with no init in the container, `session-tty-gone` red with the hosted run's very line
 (`[('?', 'Z'), ('?', 'S')]`); at the fix's head `28cfe69` with no init, it and the ten other terminal rows
 green; with the init, green. As predicted; burrowd is unchanged.

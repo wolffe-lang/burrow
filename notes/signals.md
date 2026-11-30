@@ -37,7 +37,7 @@ burrow#25's reproducer. The pinned `sshd` is a black box; its answers below are 
 ## Evidence
 
 Development takes on the Linux build host's light slot (two CPUs, the pinned container), not records; their
-rows and steps are `notes/bw07/takes.log` (raw logs sha256 `d723359f…` and `78895cdf…`).
+rows and steps are `notes/signals/takes.log` (raw logs sha256 `d723359f…` and `78895cdf…`).
 
 - **The row's first form was wrong, and is corrected before the code** (`30f7cfb`): it asked that each
   listener hold both SIGINT and SIGQUIT ignored, and the pinned `sshd` keeps SIGINT ignored but catches

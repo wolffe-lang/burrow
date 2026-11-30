@@ -2,7 +2,7 @@
 """sshd_pty_hold — bw06 phase 1, second round: what is left of a pty session's
 background child after the pinned sshd ends the session.
 
-    tools/in-container python3 -I notes/bw06/probe/sshd_pty_hold.py
+    tools/in-container python3 -I notes/the-terminal/probe/sshd_pty_hold.py
 
 The first round (sshd_pty.py) found no process of the account left after a
 session whose background child ignored SIGHUP. This round looks from inside

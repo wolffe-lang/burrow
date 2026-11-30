@@ -4,7 +4,7 @@ burrowd, burrow's ssh server, grants a client's `pty-req` (RFC 4254 §6.2) only 
 pseudo-terminal, size it, set its modes, and put a program in a session of its own. At burrow's pin (wolf
 0.2.37, wolf-std `2411d868`) none of that is reachable from wolf-std; this file says exactly what burrow will
 call, on which hosts, and what it was measured to need. The design and the measurements are in
-[bw06-the-terminal.md](bw06-the-terminal.md) and its evidence under `notes/bw06/evidence/`.
+[the-terminal.md](the-terminal.md) and its evidence under `notes/the-terminal/evidence/`.
 
 burrow calls all of it from one module (`src/ptyhost`), so the names the wolf change finally chooses touch one
 file. burrow calls these only in burrowd's native and release builds; its unit tests on the checked machine and
@@ -122,7 +122,7 @@ or not the client sent its speeds, and so does a new linux pty.
 
 What a byte-for-byte row asks: through the pinned `sshd`, a client at a terminal with `intr ^G`, `erase ^H` and
 `-ixon` gets a remote `stty -a` showing exactly those, every other line as the client's terminal had it
-(measured; `notes/bw06/evidence/linux-probes.log`, `tt-size-modes-window-change`). burrowd's rows hold its
+(measured; `notes/the-terminal/evidence/linux-probes.log`, `tt-size-modes-window-change`). burrowd's rows hold its
 `stty -a` to that output line for line.
 
 ## 4. A session of its own

@@ -9,7 +9,7 @@ burrow and the pinned ssh, interleaved: `echo x` (the wall time from start to
 the first byte of output), then `cat` of 4 MiB and of 16 MiB (the client's
 own CPU time, user + system, from wait4's rusage, and the wall time). Every
 figure is the minimum over the rounds. The margins, stated in the
-prediction (notes/bw02-auth-and-channels.md) and held here:
+prediction (notes/auth-and-channels.md) and held here:
 
     login to first byte, wall, burrow / ssh     at most 8x
     cat 16 MiB, client CPU, burrow / ssh        at most 200x

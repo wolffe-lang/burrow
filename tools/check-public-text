@@ -65,11 +65,11 @@ PATHS = {
 }
 TRANSCRIPTS = {
     # Each is a run's output as it was recorded; its header names the work it was taken for.
-    "notes/bw06/evidence/linux-probes.log": "the terminal probes' output, linux",
-    "notes/bw06/evidence/macos-probe.log": "the terminal probe's output, macOS",
-    "notes/bw06/evidence/phase2a-takes.log": "development takes of the terminal rows",
-    "notes/bw06/evidence/phase2b-takes.log": "development takes of the terminal rows",
-    "notes/bw07/takes.log": "development takes of the signal rows",
+    "notes/the-terminal/evidence/linux-probes.log": "the terminal probes' output, linux",
+    "notes/the-terminal/evidence/macos-probe.log": "the terminal probe's output, macOS",
+    "notes/the-terminal/evidence/phase2a-takes.log": "development takes of the terminal rows",
+    "notes/the-terminal/evidence/phase2b-takes.log": "development takes of the terminal rows",
+    "notes/signals/takes.log": "development takes of the signal rows",
 }
 SPAN = re.compile(r"`[^`\n]*`")
 

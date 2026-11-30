@@ -335,8 +335,8 @@ Organisation code: wolf-std's sessions and ptys (`std/term`'s `open_pty`, `pty_n
 wolf-lang's note and spec text on `os_setsid`, each read as the toolchain's documentation; the note on PAX's pty
 branch, for what PAX's kernel serves.
 
-The pinned `ssh` and `sshd` as black boxes, in the oracle container (`notes/bw06/probe/sshd_pty.py`,
-`sshd_pty_hold.py`; their output in `notes/bw06/evidence/linux-probes.log`): `ssh -tt` with and without TERM,
+The pinned `ssh` and `sshd` as black boxes, in the oracle container (`notes/the-terminal/probe/sshd_pty.py`,
+`sshd_pty_hold.py`; their output in `notes/the-terminal/evidence/linux-probes.log`): `ssh -tt` with and without TERM,
 `-T`, a client's terminal of a given size and modes, a window change, Ctrl-C to a trap and to an exec'd
 program, a full-screen program's size and key, the login shell at a terminal, a child left holding the pty
 with and without SIGHUP ignored, 20000 lines before the end, the client's end of input with and without a

@@ -88,7 +88,7 @@ say(p["tier"].startswith("ERROR"), "T1 a dispatch naming no job of the workflow 
 # T2
 p = plan(["src/kex/kex.lu", "tools/check-transport"], event="pull_request", action="synchronize")
 say(p["tier"] == "pr" and p["jobs"] == PR, "T2 code is pr")
-p = plan(["README.md", "notes/bw01-the-transport.md", "CHANGELOG.md", "docs/MAP.md"], event="pull_request", action="opened")
+p = plan(["README.md", "notes/the-transport.md", "CHANGELOG.md", "docs/MAP.md"], event="pull_request", action="opened")
 say(p["tier"] == "noop", "T2 prose alone is a noop")
 p = plan(["README.md", "src/burrow.lu"], event="pull_request", action="opened")
 say(p["tier"] == "pr", "T2 prose beside code is pr")

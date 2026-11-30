@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sshd_pty — bw06 phase 1: what the pinned sshd does with a terminal, black box.
 
-    tools/in-container python3 -I notes/bw06/probe/sshd_pty.py
+    tools/in-container python3 -I notes/the-terminal/probe/sshd_pty.py
 
 The pinned ssh against the pinned sshd alone (no burrowd), as root in the
 pinned container, the rows' account and per-run keys (tools/serverlib.py),
@@ -9,7 +9,7 @@ pinned container, the rows' account and per-run keys (tools/serverlib.py),
 `CASE <name>` block: the exit status, stdout and stderr as Python byte
 literals (the pty's number written N), and what the case measured beside
 them. Nothing here is a row: it is evidence for the prediction in
-notes/bw06-the-terminal.md, and the rows to come are written from it.
+notes/the-terminal.md, and the rows to come are written from it.
 """
 import fcntl
 import os

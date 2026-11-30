@@ -877,7 +877,7 @@ def session_xdg_runtime():
 
 # ---- SetEnv (px116) -----------------------------------------------------------------
 # sshd_config(5)'s SetEnv, held to the pinned sshd's -T, -t and session
-# environment (measured black box first: notes/px116-setenv.md). The first
+# environment (measured black box first: notes/setenv.md). The first
 # SetEnv line wins; in it the first value of a name; quotes around a whole
 # argument or part of one; an argument starting with # ends the line.
 SETENV_TAKEN = (
