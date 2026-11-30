@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """diag-command-form — one read-only probe of how the live fixture's server
-takes the command den sends (bw03, R-bw03-7).
+takes the command den sends (den's command form for GitHub).
 
     tools/in-container python3 -I tools/diag-command-form --bin target/native/burrow
 
@@ -11,7 +11,7 @@ for tools/check-live), and every printed line is redacted as there. It runs
 advertises and stops and nothing is pushed:
 
   - den's old form, `'git-receive-pack' 'PATH'` (every word quoted, as den
-    sent it before R-bw03-7), through the pinned ssh: the control;
+    sent it before den#65), through the pinned ssh: the control;
   - git's form, `git-receive-pack 'PATH'` (the program bare), through the
     pinned ssh and through burrow as `ssh`;
   - den's own argv and GIT_PROTOCOL at burrow-den.toml's pin, through the

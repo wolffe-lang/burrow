@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Adapted from wolffe-lang/burrow eb888dfc ci/tiers-test.py (aspen 476edee3's); own code.
-"""ci/tiers-test.py — the planner's own proof (wolf-lang's tl21 test, as
+"""ci/tiers-test.py — the planner's own proof (wolf-lang's planner test, as
 scent cut it, cut again to burrow's workflow). python3 only.
 
   T1  the tiers by event: a trunk push, the nightly, a dispatch with no

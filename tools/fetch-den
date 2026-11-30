@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fetch-den — stage den at its pin, built by its own tools, and its git
-oracle by digest, into .den/ (bw03, B4).
+oracle by digest, into .den/ (B4).
 
     tools/in-container tools/fetch-den
 

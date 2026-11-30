@@ -34,7 +34,7 @@ PREAUTH = "burrowd"
 SSHD_BASE = ["AuthorizedKeysFile .ssh/authorized_keys", "StrictModes yes", "PermitRootLogin no",
              "AcceptEnv GIT_PROTOCOL", "PermitTTY no", "X11Forwarding no", "AllowAgentForwarding no",
              "DisableForwarding yes", "HostKeyAlgorithms ssh-ed25519"]
-# bw06: PermitTTY no on both by default, so every row but the terminal's
+# PermitTTY no on both by default, so every row but the terminal's
 # compares two servers that refuse a pty; those rows give both `yes` first.
 BURROWD_BASE = ["AcceptEnv GIT_PROTOCOL", "PermitTTY no"]
 
@@ -156,7 +156,7 @@ class Burrowd:
 
     def __init__(self, binary, run_dir, host_key, config=(), port=None, prefix=()):
         self.bin = str(binary)
-        # bw07: an argv that execs burrowd, a shell setting dispositions first.
+        # An argv that execs burrowd, a shell setting dispositions first.
         self.prefix = list(prefix)
         self.dir = pathlib.Path(run_dir)
         self.key = str(host_key)
@@ -295,7 +295,7 @@ class Pair:
         return norm(rb, self.burrowd.port), norm(rs, self.sshd.port)
 
     def ssh_pw(self, port, args, answers, user=USER, opts=(), delay=None, timeout=120, inp=None):
-        """The pinned ssh logging in with a password (px112): no key, no
+        """The pinned ssh logging in with a password: no key, no
         batch mode, `answers` given one per prompt by the askpass program
         (the last again past the end), from its environment only."""
         self.asked = getattr(self, "asked", 0) + 1
@@ -314,14 +314,14 @@ class Pair:
         return norm(rb, self.burrowd.port), norm(rs, self.sshd.port)
 
 
-# ---- passwords (px112) -------------------------------------------------------------
+# ---- passwords ---------------------------------------------------------------------
 # A row's passwords are made per run (secrets) and reach the client only through
 # the askpass program's environment, and /etc/shadow only as mkpw's `$7$` string
 # (the password on mkpw's standard input) or chpasswd's: never a file, an
 # argument vector, a log or a record. `leaks` holds every place a row keeps to
 # them, in memory, and names a hit without printing it.
 ASKPASS = """#!/bin/sh
-# The password rows' askpass (px112): the Nth answer from the environment,
+# The password rows' askpass: the Nth answer from the environment,
 # BURROW_ROW_PW_<N>, else BURROW_ROW_PW_LAST; the count, which holds no
 # secret, in the file BURROW_ROW_COUNT names; BURROW_ROW_DELAY seconds first.
 c=$(cat "$BURROW_ROW_COUNT" 2>/dev/null || echo 0)

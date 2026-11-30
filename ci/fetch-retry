@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fetch-retry — one remote fetch, tried a bounded number of times (tl38).
+"""fetch-retry — one remote fetch, tried a bounded number of times (notes/remote-fetches.md).
 
     ci/fetch-retry url URL OUT          curl URL into OUT
     ci/fetch-retry git DIR REPO REV     git -C DIR fetch --depth 1 REPO REV

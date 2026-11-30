@@ -2,7 +2,7 @@
 # Adapted from wolffe-lang/scent eb888dfc ci/tiers.py (aspen 476edee3's); own code.
 """ci/tiers.py — which jobs a CI run runs, and whether it ran them.
 
-wolf-lang's planner (its ci/tiers.py, tl21), as scent has it, with
+wolf-lang's planner (its ci/tiers.py), as scent has it, with
 burrow's jobs and paths; the house rule for every repository.
 
     ci/tiers.py plan [--event E] [--action A] [--label L] [--labels L1,L2]

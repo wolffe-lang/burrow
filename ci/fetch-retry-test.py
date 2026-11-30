@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fetch-retry-test — ci/fetch-retry's rows, against a loopback HTTP server
-and a local git repository (tl38). python3, curl and git only.
+and a local git repository (notes/remote-fetches.md). python3, curl and git only.
 
     python3 -I ci/fetch-retry-test.py
 

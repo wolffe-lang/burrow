@@ -19,7 +19,7 @@ includes the `ssh` it waits for; den is the same binary both ways, so the
 ratio is the ssh client's. The minimum of each is compared. A perf step:
 run it on a quiet block with nothing beside it.
 
-The margin (the timed-rows rule, R-bw03-8): CPU through burrow / through
+The margin (the timed-rows rule, notes/den-over-burrow.md): CPU through burrow / through
 the pinned ssh at most 2x. Wall time is reported, never gated: den's is
 mostly its own local I/O wait (den#62), and one fast round of either
 client moves its minimum by 2x on a shared host (measured). Every clone is

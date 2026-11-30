@@ -41,9 +41,9 @@ esac
 # (src/kexprobe.lu), the transport with strict kex waived for the
 # downgrade-caught row; burrow itself has no waiver on any tier. And
 # target/<tier>/rows/burrowd-oneproc (src/oneproc.lu): burrowd in one root
-# process per connection, R-bw04-2's (B), for tools/measure-server only.
+# process per connection, the one-process form, for tools/measure-server only.
 # And target/<tier>/rows/mkpw (src/mkpw.lu): a password on standard input
-# made into a `$7$` string, for the password rows' /etc/shadow lines (px112).
+# made into a `$7$` string, for the password rows' /etc/shadow lines.
 for tier in $tiers; do
     mkdir -p "target/$tier"
     if [ "$tier" != static ]; then

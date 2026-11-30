@@ -399,7 +399,7 @@ def auth_forced_shell():
     """A forced command runs for a shell request too, never the shell
     (sshd(8), command=: "applies to shell, command or subsystem execution"):
     the script the client sends is the forced command's standard input,
-    read as data, never run (px112)."""
+    read as data, never run."""
     with Pair(BIN, rundir("auth-forced-shell"), install=False) as p:
         line = 'command="echo forced: ${SSH_ORIGINAL_COMMAND-unset}; cat" ' + pathlib.Path(str(p.key) + ".pub").read_text()
         serverlib.install_keys([line])
@@ -455,7 +455,7 @@ def auth_nologin():
                 except OSError:
                     time.sleep(0.05)
             try:
-                nologin.write_text("bw04: logins are off for this row\n")
+                nologin.write_text("logins are off for this row\n")
                 rb, rs = p.both(["echo", "ran"])
                 re_ = serverlib.norm(p.ssh(port, ["echo", "ran"]), port)
             finally:
@@ -475,7 +475,7 @@ def auth_nologin():
         return note + f"; sshd -e adds its log line {logged!r}"
 
 
-# ---- passwords (px112) ------------------------------------------------------------------
+# ---- passwords --------------------------------------------------------------------------
 # PasswordAuthentication yes on both servers, sshd at LogLevel VERBOSE (its
 # first LogLevel wins over oraclelib's DEBUG3), the account's /etc/shadow line
 # made for the row and the file put back after it. Every row holds its
@@ -789,7 +789,7 @@ def session_interleaved():
 def session_exit_codes():
     notes = []
     with Pair(BIN, rundir("session-exit-codes")) as p:
-        for cmd in ("exit 0", "exit 1", "nosuchcommand-bw04"):
+        for cmd in ("exit 0", "exit 1", "nosuchcommand-row"):
             rb, rs = p.both([cmd])
             notes.append(same(p, rb, rs, cmd))
         return "; ".join(notes)
@@ -875,7 +875,7 @@ def session_xdg_runtime():
             shutil.rmtree(parent)
 
 
-# ---- SetEnv (px116) -----------------------------------------------------------------
+# ---- SetEnv -------------------------------------------------------------------------
 # sshd_config(5)'s SetEnv, held to the pinned sshd's -T, -t and session
 # environment (measured black box first: notes/setenv.md). The first
 # SetEnv line wins; in it the first value of a name; quotes around a whole
@@ -914,12 +914,12 @@ SETENV_REFUSED = (
 # default environment's PATH and HOME, an accepted name, an empty value, a
 # repeated name, and SSH_CONNECTION, which sshd sets after SetEnv.
 SETENV_LINE = ('SetEnv WOLF_STD=/usr/share/wolf/compiler-std LUPIN_STD=/usr/share/wolf/std '
-               'DEN_TLS_ROOTS=/etc/ssl/certs/ca-roots.der "SPACED=a b" PATH=/opt/px116/bin:/usr/bin:/bin '
-               'HOME=/nonexistent-px116 GIT_PROTOCOL=from-setenv EMPTY= TWICE=first TWICE=second '
+               'DEN_TLS_ROOTS=/etc/ssl/certs/ca-roots.der "SPACED=a b" PATH=/opt/setenv/bin:/usr/bin:/bin '
+               'HOME=/nonexistent-setenv GIT_PROTOCOL=from-setenv EMPTY= TWICE=first TWICE=second '
                'SSH_CONNECTION=from-setenv')
 SETENV_WANT = {"WOLF_STD": "/usr/share/wolf/compiler-std", "LUPIN_STD": "/usr/share/wolf/std",
                "DEN_TLS_ROOTS": "/etc/ssl/certs/ca-roots.der", "SPACED": "a b",
-               "PATH": "/opt/px116/bin:/usr/bin:/bin", "HOME": "/nonexistent-px116",
+               "PATH": "/opt/setenv/bin:/usr/bin:/bin", "HOME": "/nonexistent-setenv",
                "GIT_PROTOCOL": "from-setenv", "EMPTY": "", "TWICE": "first"}
 
 
@@ -1075,7 +1075,7 @@ def session_id():
 
 @row
 def session_own_group():
-    """Each session's program leads a process group of its own (px112): the
+    """Each session's program leads a process group of its own: the
     shell is its group's leader (the group id its own pid), and `tty_nr` is
     0 in the rows' container. Held to sshd's shape (sshd starts a session,
     which leads a group too). A session of its own waits for a toolchain
@@ -1096,7 +1096,7 @@ def stat_of(pid):
 
 @row
 def server_own_group():
-    """burrowd's listener leads a process group of its own (px112), away
+    """burrowd's listener leads a process group of its own, away
     from the group that started it (the row's)."""
     with Pair(BIN, rundir("server-own-group")) as p:
         pid = p.burrowd.proc.pid
@@ -1107,7 +1107,7 @@ def server_own_group():
         return f"burrowd {pid} leads group {f[2]}; the row's is {mine[2]}"
 
 
-# The console's shape (px112): a session whose controlling terminal one group
+# The console's shape: a session whose controlling terminal one group
 # holds in the foreground (pid 1's on PAX), burrowd started in a background
 # group of it (the boot hook's). The leader takes a pseudo-terminal of the
 # row's own as its controlling terminal and starts burrowd in a new group.
@@ -1127,11 +1127,11 @@ with open(log, "ab") as lf:
 @row
 def session_terminal_stop():
     """burrowd started as on PAX, in a background group of a session whose
-    controlling terminal another group holds in the foreground (px112). A
+    controlling terminal another group holds in the foreground. A
     program over ssh asks for that terminal (`stty -echo </dev/tty`, as sudo
-    does before it reads a password). bw06: each program leads a session of
+    does before it reads a password). Each program leads a session of
     its own with no controlling terminal, so `/dev/tty` does not open, the
-    program is not stopped, and it ends with its status; before, px112's
+    program is not stopped, and it ends with its status; before, a process
     group of its own stopped the program alone (SIGTTOU). Either way a
     second connection is answered and the listener runs. Anything the row
     finds stopped is ended (SIGKILL to its group) before burrowd goes."""
@@ -1258,7 +1258,7 @@ def session_pty_refused():
         return note
 
 
-# ---- a shell with no pty (px112) ---------------------------------------------------------
+# ---- a shell with no pty -----------------------------------------------------------------
 # RFC 4254 §6.5's `shell`: the account's login shell, its standard input,
 # output and error the channel's; a pty-req stays pty_refused. When a shell
 # starts after a refused pty-req, burrowd's first bytes on the session's
@@ -1355,7 +1355,7 @@ def session_shell_pty():
 @row
 def session_shell_pty_slow():
     """As session-shell-pty, the typed line making the shell wait a second
-    before it answers (px112): the pinned ssh, having asked for a pty,
+    before it answers: the pinned ssh, having asked for a pty,
     obscures keystroke timing with a PING every 20 ms meanwhile
     (ssh_config(5), ObscureKeystrokeTiming), and the answer still comes."""
     with Pair(BIN, rundir("session-shell-pty-slow")) as p:
@@ -1370,7 +1370,7 @@ def session_shell_pty_slow():
         return note
 
 
-# ---- a terminal (bw06) ------------------------------------------------------------------
+# ---- a terminal -------------------------------------------------------------------------
 # RFC 4254 §6.2's pty-req granted: both servers given PermitTTY yes, and
 # sshd PrintMotd no and PrintLastLog no (burrowd's only values); the base
 # keeps PermitTTY no on both for every other row. Each row holds burrowd's
@@ -1619,7 +1619,7 @@ def session_tty_gone():
         return "; ".join(notes)
 
 
-# bw07 (burrow#25): both servers started as a shell without job control
+# burrow#25: both servers started as a shell without job control
 # starts a background command, SIGINT and SIGQUIT ignored; the program a
 # session runs gets the default dispositions all the same.
 IGNORING = ["sh", "-c", "trap '' INT QUIT; exec \"$@\"", "sh"]
@@ -1665,7 +1665,7 @@ def killed_by_int(p, port):
 
 @row
 def session_signals_default():
-    """A session's program starts with the default dispositions (bw07,
+    """A session's program starts with the default dispositions (see
     burrow#25): with both servers started with SIGINT and SIGQUIT ignored,
     Ctrl-C ends a foreground `sleep` at a terminal ($? 130) and Ctrl-\\ ends
     the next (131); with no pty, SIGINT sent to a command ends it
@@ -1677,7 +1677,7 @@ def session_signals_default():
     when the core dump ends, which goes through the host's core handler
     (systemd-coredump: 67-82 ms where it was measured, longer under load),
     so typing a fixed pause after the `^\\` echo raced it and the next line's
-    echo could land before `Quit` through either server (px133)."""
+    echo could land before `Quit` through either server."""
     steps = [(b"$ ", typed(b"sleep 31\r", 0.3)),
              (b"sleep 31", typed(b"\x03", 0.5)),
              (b"^C\r\n$ ", typed(b"echo i$((1+1))n $?\r", 0.3)),
@@ -1748,7 +1748,7 @@ def auth_no_pty():
 
 @row
 def session_own_session():
-    """Each program leads a session of its own (px112's left half): the
+    """Each program leads a session of its own: the
     shell is its session's leader; with no pty it has no terminal and
     /dev/tty does not open; on a pty the pty is its terminal."""
     script = ('set -- $(cat /proc/self/stat); echo "sid_is_shell=$([ "$6" = "$$" ] && echo yes || echo no) '
@@ -1874,7 +1874,7 @@ def limits_startups():
 
 @row
 def log_line():
-    marker = b"bw04-marker-" + os.urandom(8).hex().encode()
+    marker = b"log-marker-" + os.urandom(8).hex().encode()
     with Pair(BIN, rundir("log-line")) as p:
         rb = p.ssh(p.burrowd.port, ["cat"], inp=marker)
         check(rb[0] == 0 and rb[1] == marker, show(rb))
@@ -1940,7 +1940,7 @@ def keep_evidence(tier):
     return len(bad)
 
 
-# ---- login records (px133) -------------------------------------------------------
+# ---- login records ---------------------------------------------------------------
 # burrowd writes a session with a pty to /var/run/utmp and /var/log/wtmp at its start and
 # its end, and a refused password to /var/log/btmp, as the pinned sshd does (utmp(5)). Each
 # row runs the same client through sshd and then through burrowd, and reads the records each

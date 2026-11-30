@@ -571,7 +571,7 @@ def hostile_eow_sent_by_identification():
 def hostile_requests_refused():
     """Every request burrowd refuses, each wanting a reply: CHANNEL_FAILURE
     for each, the session still serves, and the log names them all."""
-    # bw06: PermitTTY no here, so the pty-req is refused by policy (pty_refused).
+    # PermitTTY no here, so the pty-req is refused by policy (pty_refused).
     with Server("hostile-requests-refused", config=["PermitTTY no"]) as s:
         c = logged_in(s)
         c.open_session()
@@ -602,7 +602,7 @@ def hostile_requests_refused():
         return "six CHANNEL_FAILUREs, the command still runs, the log names each"
 
 
-# ---- a terminal (bw06) ------------------------------------------------------------------
+# ---- a terminal -------------------------------------------------------------------------
 def pty_fields(term=b"xterm", cols=80, rows=24, modes=b"\x35\x00\x00\x00\x01\x00"):
     return string(term) + u32(cols) + u32(rows) + u32(0) + u32(0) + string(modes)
 
@@ -693,7 +693,7 @@ def answer(c, seen):
 
 @row
 def hostile_program_twice():
-    """RFC 4254 §6.5, one program per channel (px112): a `shell`, then an
+    """RFC 4254 §6.5, one program per channel: a `shell`, then an
     `exec` and a second `shell` on the same channel. CHANNEL_SUCCESS, then
     two CHANNEL_FAILUREs named exec_twice; the shell still reads its input."""
     with Server("hostile-program-twice") as s:
@@ -782,7 +782,7 @@ def hostile_ping_during_own_rekey():
 
 @row
 def hostile_transport_mid_session():
-    """Transport messages while a command's output waits (px112): one IGNORE
+    """Transport messages while a command's output waits: one IGNORE
     and then nothing, on one connection; a PING every 20 ms for three
     seconds, as the pinned ssh's keystroke chaff, on another. The command
     (`sleep 1; echo out`) answers within two seconds in both, the PINGs
@@ -813,7 +813,7 @@ def hostile_transport_mid_session():
     return "; ".join(notes)
 
 
-# ---- passwords (px112) -----------------------------------------------------------------
+# ---- passwords -------------------------------------------------------------------------
 def failure_of(p):
     """(methods, partial success) of a USERAUTH_FAILURE payload."""
     n = int.from_bytes(p[1:5], "big")

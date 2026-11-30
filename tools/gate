@@ -69,7 +69,7 @@
 #               release, held to the prediction's margins (a perf step: run
 #               the gauntlet with nothing beside it)
 #   measure-server  connect to first byte and cat through release burrowd
-#               against the pinned sshd, and the one-process program (R-bw04-2),
+#               against the pinned sshd, and the one-process program,
 #               interleaved, held to the prediction's margins (a perf step)
 #   measure-den den's clone of a mid-sized repository through release burrow
 #               against through the pinned ssh, interleaved, its CPU held to

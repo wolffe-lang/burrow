@@ -216,7 +216,7 @@ def shell_refused():
 
 @row
 def transport_mid_session():
-    """Transport messages while the server waits for burrow's input (px112):
+    """Transport messages while the server waits for burrow's input:
     one IGNORE, in the same write as the command's CHANNEL_SUCCESS, and then
     nothing; on another connection a PING every 20 ms for three seconds.
     burrow's standard input reaches the server within two seconds in both,

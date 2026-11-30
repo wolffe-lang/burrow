@@ -116,7 +116,7 @@ class FakeServer:
     """Listens on a loopback port; serves one connection with `script`, a
     function (server, wire) run once the session's exec is accepted (or, for
     `stage="auth"`, right after SERVICE_ACCEPT). `with_success` (payloads)
-    go out in the same write as the exec's CHANNEL_SUCCESS (px112)."""
+    go out in the same write as the exec's CHANNEL_SUCCESS."""
 
     def __init__(self, script, stage="session", window=2097152, maxpkt=32768, shell="accept", with_success=(),
                  pty="accept"):

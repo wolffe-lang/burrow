@@ -167,7 +167,7 @@ def local_command():
 
 @row
 def local_exit_codes():
-    got = [L.ssh([c])[0] for c in ("exit 0", "exit 1", "nosuchcommand-bw04")]
+    got = [L.ssh([c])[0] for c in ("exit 0", "exit 1", "nosuchcommand-row")]
     check(got == [0, 1, 127], f"{got}")
     return "0, 1, 127"
 
@@ -234,7 +234,7 @@ def local_other_user():
 
 @row
 def local_shell():
-    """No command (px112): the account's login shell reads burrow's
+    """No command: the account's login shell reads burrow's
     standard input; any shell takes `exit 3`."""
     r = L.ssh([], inp=b"exit 3\n")
     check(r[0] == 3, f"exit {r[0]}, stderr {r[2][-200:]!r}")
@@ -243,7 +243,7 @@ def local_shell():
     return "burrow with no command: the login shell, exit 3"
 
 
-# bw06: a terminal through burrowd, with the system's OpenSSH client; its version line is recorded in the row's
+# A terminal through burrowd, with the system's OpenSSH client; its version line is recorded in the row's
 # note. The client is the session leader of a terminal of the row's own (`on_terminal`, below), so the window change
 # is the row resizing that terminal and the kernel telling ssh, and the interrupt is 0x03 written into it.
 SYSTEM_SSH = "/usr/bin/ssh"

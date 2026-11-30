@@ -116,7 +116,7 @@ class Sshd:
         (self.dir / "authorized_keys").write_text("".join(pathlib.Path(p).read_text() for p in self.authorized))
         os.chmod(self.dir / "authorized_keys", 0o644)
         self.log = open(self.dir / "sshd.log", "wb")
-        # `prefix` (bw07): an argv that execs sshd, a shell setting dispositions first.
+        # `prefix`: an argv that execs sshd, a shell setting dispositions first.
         self.proc = subprocess.Popen(list(self.prefix) + [str(SSHD), "-D", "-e", "-f", str(self.dir / "sshd_config")],
                                      stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 15

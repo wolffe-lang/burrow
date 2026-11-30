@@ -12,7 +12,7 @@ note's (B)), all with one host key and one account:
   rounds; and the server's CPU per login, from the listener's reaped
   children (`/proc/PID/stat`'s cutime and cstime) over those 20 logins;
 - 64 MiB through `cat`: wall, and the server's CPU the same way;
-- (px112) a password login to the first byte of `echo`, burrowd and sshd
+- a password login to the first byte of `echo`, burrowd and sshd
   each with `PasswordAuthentication yes` and the account's `$7$` password
   at PAX's shipped cost (N = 2^17, r = 8, p = 1), the minimum of interleaved
   rounds of a few logins: both spend the hash, burrowd one fork more.
@@ -124,7 +124,7 @@ def main():
                     cat_cpu[name].append(after - before)
                     print(f"measure-server: cat round {r + 1} {name:8} wall {wall:.2f} s, server cpu {after - before:.2f} s",
                           flush=True)
-    # px112: password logins at the shipped cost, interleaved.
+    # Password logins at the shipped cost, interleaved.
     pwl = {k: [] for k in ("burrowd", "sshd")}
     pw = serverlib.new_password()
     with serverlib.Shadow() as sh, serverlib.Pair(bin_, WORK / "password", sshd=["PasswordAuthentication yes", "LogLevel VERBOSE"],
