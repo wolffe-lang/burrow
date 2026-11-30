@@ -437,7 +437,8 @@ code, stdout and stderr, the local and server repositories, and the
 receive-pack alike; nothing for the v0 wrapper). The black-box findings:
 
 - **The pinned `ssh` reads `~/.ssh` from the passwd entry, never `$HOME`;**
-  burrow reads `$HOME` (for PAX, which has no passwd database).
+  so does burrow, which takes `$HOME` only when its uid has no passwd line
+  (PAX has no passwd database).
   den passes neither `-F` nor `UserKnownHostsFile`, so the rows install
   their `.ssh` as the container user's own, and both clients read the same
   files.
