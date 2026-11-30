@@ -532,7 +532,11 @@ fn check_known_hosts(mut c: Conn, k_s: List[byte]) -> () ! refuse.Refusal {
         }
         let salt = entropy.draw(mut c.pool, 20)?
         let line = hostkey.entry_line(name, k_s, c.opts.hash_known, salt)
-        let path = c.opts.known_hosts[0]
+        var path = c.opts.known_hosts[0]
+        if path.ends_with("/.ssh/known_hosts") {
+            let h = env.get("HOME") else ""
+            path = h + "/.ssh/known_hosts"
+        }
         var wrote = true
         fs.append_text(path, line) else {
             wrote = false
