@@ -131,6 +131,12 @@
       "where": "observed.local_user (its last sentence)",
       "was": "In both K cases ssh also printed `debug1: permanently_set_uid: 0/0` (CR LF) without -v.",
       "now": "In both K cases ssh logged in as root, and the root session's stderr carried the server's `debug1: permanently_set_uid: 0/0` (CR LF); burrow, logged in as burrowtest or not at all, had no such line."
+    },
+    {
+      "date": "2026-11-30",
+      "where": "rows.user-from-passwd",
+      "was": "As root, no -l. u1: USER=LOGNAME=burrowtest. u2: USER and LOGNAME unset. Exit status, stdout (`id -un`), the logged-in user and stderr agree, with ssh's `debug1: permanently_set_uid` line set aside.",
+      "now": "As root, no -l. u1: USER=LOGNAME=burrowtest. u2: USER and LOGNAME unset. Exit status, stdout (`id -un`), the logged-in user and stderr agree, stderr whole (the root session's `debug1: permanently_set_uid` line reaches both clients)."
     }
   ]
 }
