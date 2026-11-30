@@ -891,8 +891,9 @@ def home_tilde_user():
 
 @row
 def user_from_passwd():
-    """With no -l the remote user is the passwd name, whatever USER and LOGNAME say (u1, u2); ssh's stray
-    `debug1: permanently_set_uid` line is set aside, not mirrored."""
+    """With no -l the remote user is the passwd name, whatever USER and LOGNAME say (u1, u2). Logged in as root,
+    both clients print the server's `debug1: permanently_set_uid: 0/0` (the oracle sshd at DEBUG3 writes it on the
+    root session's stderr): stderr is compared whole."""
     d = run_dir("user-from-passwd")
     rig = HomeRig(d)
     out, failed = [], []
@@ -903,15 +904,15 @@ def user_from_passwd():
             args = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port),
                     "-o", f"UserKnownHostsFile={rig.kh}", "-i", str(kabs), "127.0.0.1", "id", "-un"]
             shapes = [
-                ("u1", nothing, args, home_env(rig, USER=USER, LOGNAME=USER), None, (), nothing, True),
-                ("u2", nothing, args, home_env(rig, USER=None, LOGNAME=None), None, (), nothing, True),
+                ("u1", nothing, args, home_env(rig, USER=USER, LOGNAME=USER), None, (), nothing, False),
+                ("u2", nothing, args, home_env(rig, USER=None, LOGNAME=None), None, (), nothing, False),
             ]
             failed = compare_shapes(rig, s, shapes, out)
     finally:
         compare(d, "\n".join(out) + "\n")
         rig.cleanup()
     check(not failed, f"{len(failed)} of 2 shapes: " + "; ".join(failed))
-    return "2 shapes alike: the passwd name, ssh's debug line set aside"
+    return "2 shapes alike: the passwd name"
 
 
 @row
