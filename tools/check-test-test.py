@@ -31,8 +31,8 @@ def report():
 
 
 def observation():
-    return {"commit": "95e4053", "diagnostics": [], "file": FILES[0], "impl": "wolfgang",
-            "impl_version": "0.2.42", "phase_reached": "run", "protocol": 1,
+    return {"commit": "3fc86f7", "diagnostics": [], "file": FILES[0], "impl": "wolfgang",
+            "impl_version": "0.2.39", "phase_reached": "run", "protocol": 1,
             "seeded": False, "stdout_inline": "", "stdout_sha256": hashlib.sha256(b"").hexdigest(),
             "verdict": "exit(0)", "warnings": []}
 
