@@ -53,6 +53,17 @@ none`, `EscapeChar`, `GlobalKnownHostsFile`, `HashKnownHosts`, `HostKeyAlias`,
 no`, `User` and `UserKnownHostsFile`. Anything else is refused by name, never
 ignored.
 
+The home directory behind `~` (the default `~/.ssh/config`,
+`~/.ssh/id_ed25519`, `~/.ssh/known_hosts` and `~/.ssh/known_hosts2`, and `~/`
+in `-i`, `IdentityFile`, `UserKnownHostsFile` and `GlobalKnownHostsFile`) and
+the default remote user come from the account's line in `/etc/passwd`, as
+`ssh` takes them, not from `HOME`, `USER` or `LOGNAME`. `~name/` is that
+user's home. That line is read strictly: a malformed or overlong line is
+refused by name rather than read loosely. A user with no line in
+`/etc/passwd` keeps `HOME` and `USER`, unlike `ssh`, which refuses. On
+macOS, accounts made in System Settings are such users: they live in the
+directory service, which this file cannot see.
+
 With no command, burrow starts the login shell. Under `-T`, or with stdin
 not a terminal, it asks for no pseudo-terminal, as `ssh -T` does: stdin,
 stdout and stderr pass as raw bytes, and burrow exits with the shell's
