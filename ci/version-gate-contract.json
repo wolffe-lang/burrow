@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "baseline": "6fd81d8c6acc4a1c6d134bc726455a7625c90f79",
+  "scope": "tools/check-version run as a step of the linux job, and the one version literal it refuses at the baseline built from the version source instead, so that a second version literal in the sources or the tools turns the hosted job red as it turns tools/gate red.",
+  "observed": {
+    "red": "At the baseline, `python3 -I tools/check-version` prints `FAIL version-second-literal tools/check-server-hostile` and exits 1; `--self-test` passes. The literal is `b\"SSH-2.0-burrow_0.1.0\"` at line 506, in the row hostile-eow-sent-by-identification. It is the only match of check-version's pattern `burrowd?_[0-9]` in src (outside the unit tests, which it passes over) and in tools (outside check-version itself), so check-version, which stops at its first match, hides no second one.",
+    "history": "check-version passes at the parent of c55684c (2026-11-29, the row about burrowd telling clients once when the command closes its input) and fails from c55684c on. tools/gate stops at its first nonzero step, so no whole tools/gate run has passed its version step since, and none has reached the steps after it. The evidence for that change and for the changes after it ran the suites one by one, never check-version.",
+    "unseen": "No workflow runs tools/check-version. The linux job runs the vectors and the rekey trace guard on the bare runner, then the build and the suites in the image; the gate's version step has no counterpart in it. Of tools/gate's steps, these have no counterpart in any workflow: version, public-text, version-printed, server-git, den-pin, den, den-release, live-self-test, github, live, static, measure, measure-server, measure-den. This change wires version alone; the others are listed, not wired.",
+    "not_hosted": [
+      "version",
+      "public-text",
+      "version-printed",
+      "server-git",
+      "den-pin",
+      "den",
+      "den-release",
+      "live-self-test",
+      "github",
+      "live",
+      "static",
+      "measure",
+      "measure-server",
+      "measure-den"
+    ]
+  },
+  "rule": "The program's version has one source: src/wolf.pkg names it, src/version/version.lu holds it, and every identification string in src and tools is built from it. tools/check-version refuses a second literal; the linux job runs it, with its self-test, as tools/gate's version step does.",
+  "red_first": "The wiring is committed before the repair: a version step in the linux job after the rekey trace guard (`python3 -I tools/check-version --self-test && python3 -I tools/check-version`, on the bare runner like the guard), release-gate.yml regenerated from ci.yml by the pinned release adapter, and ci/local-gate-baseline.json's linux job moved to match. At that commit the new step is red with the baseline's one line, and the planner's tests and the adapter's drift check pass.",
+  "repair": "The row's burrow identification is built as `b\"SSH-2.0-burrow_\" + oraclelib.package_version().encode()`, as check-transport and check-server build theirs. The bytes sent are unchanged at this version (`SSH-2.0-burrow_0.1.0`); the row's expectations are unchanged.",
+  "rows": "check-version and its self-test pass at the head. tools/gate passes its steps toolchain, oracle, planner, vectors, rekey-trace, version, public-text, fmt, build, version-printed, release-dry, unit, server-hostile and server-hostile-release. The release adapter's drift check passes.",
+  "plants": [
+    "P1 second-literal: the repair reverted alone on the head, the literal `b\"SSH-2.0-burrow_0.1.0\"` back in the row. Predicted red set: check-version's `version-second-literal tools/check-server-hostile` alone, that is tools/gate's version step and the linux job's version step. The self-test, the planner's tests and the adapter's drift check pass. On a hosted run the linux job is red at its version step, and the steps after it still run, since they gate on `!cancelled()` and the build's outcome.",
+    "P2 step-dropped: the version step removed from ci.yml alone on the head, release-gate.yml and the baseline left as they are. Predicted red set: ci/local-gate-test.py's row holding the linux job to the baseline, and the release adapter's drift check; check-version passes."
+  ],
+  "prediction": "From the merge on, a version literal in src (outside the unit tests) or in tools turns the linux job red at its version step, as it turns tools/gate red at version; removing the step from ci.yml alone is red in the plan job's wiring proof.",
+  "takes": "Each plant's red set is measured once before its take, and this contract amended if it differs. Then, in the pinned image with --network none, 2 CPUs and 6 GiB, a scratch HOME and TMPDIR and SHELL=/bin/sh: check-version and tools/gate's version step red at the baseline and at the wiring commit, with the planner's tests and the adapter's drift check green at the wiring commit; at the head, tools/gate over the steps the rows name and the adapter's drift check; each plant once, in the same static checks. P1's hosted run of the linux job is red at its version step.",
+  "cost": "One Python step of under a second in the linux job.",
+  "unchanged": "burrow's source and behaviour; the bytes the row sends; tools/gate; check-version; every other CI step."
+}
