@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "baseline": "819339921e71057bdc596d0744f73c8582e25aa1",
+  "scope": "internal work-item ids out of burrow's public text, file names and comments included, with no change of behaviour; the public-text row widened from the documents to every tracked text file",
+  "issue": "burrow#36",
+  "observed": {
+    "names": "24 tracked files under notes/ carry a unit's or a work item's id in their path: seven of this repository's units, one of PAX's items in four notes and another in one, and one of the shared planner's. They are linked from docs/MAP.md, docs/SOURCES.md, ci/tiers-test.py, tools/check-server, tools/measure-session and the row's own path list.",
+    "text": "Ids of the internal families (this repository's units bw…, PAX's work items px…, the shared planner's tl…, and decision ids R-…-n) stand on 110 lines in src/, 56 in tools/, 5 in ci/ and 199 in notes/, and in the comments of wolf-toolchain.toml and burrow-den.toml. The notes' prose also names other repositories' work items (den's vc16 and vc22, wolf-std's sc80 and sc81, wolf-lang's s290, PAX's mpx5 test). The milestone tags B1 to B8 are defined in docs/MAP.md's public table and stay.",
+    "shape": "The documents' broad shape (one to three lowercase letters, digits, at most one lowercase letter) matches 219 distinct ordinary identifiers on 1,514 lines of code (u32, h1, kh2, c2s), so code is held to the families only."
+  },
+  "rule": "tools/check-public-text reads every tracked file and every tracked path. Every file and path, fences and code spans included, is held to the families: FAMILIES (bw, px, tl) in the tool's header, an id being a family's letters, digits and at most one lowercase letter, and a decision id R-, a family's letters and digits, -, digits. Markdown is also held, outside fences, to the broad shape with its ALLOWED names, commit hashes and other repositories' backticked paths (PATHS). Recorded transcripts are passed over by path with the reason (TRANSCRIPTS), their paths still read. A file that is not UTF-8 text is passed over and counted. Adding a family is one entry in FAMILIES, and the self-test requires each family's ids to fail in code and in Markdown.",
+  "allowed_added": "Six names join ALLOWED, each with its kind: v4 (action versions, actions/checkout@v4), i32 and u64 (integer types), vt100 (a terminal type), tx1 (od's format, od -An -tx1) and h1 (a field in a code example). PAX's tests/mpx5-burrowd joins PATHS as another repository's file.",
+  "transcripts": [
+    "the terminal probes' output on linux and on macOS, and two sets of development takes of the terminal rows (notes, terminal evidence)",
+    "the development takes of the signal rows (notes, signals)"
+  ],
+  "red_first": "The widened row is committed first and run at that commit: it fails on exactly the ids above, every tracked file and path that carries one, and nothing else.",
+  "repair": "The notes are renamed to plain topic names with git mv, every link moved with them. Comments, docstrings, fixture strings and the notes' prose are rewritten in plain words: a unit's id by the unit's subject, a decision's id by its title as the notes give it, another repository's work item by its issue or its subject. Each source file keeps its line count, so every code position is unchanged. The transcripts are not edited.",
+  "rows": "The row's self-test and its scan pass at the head. burrow's native and release binaries (burrow, burrow-keygen and burrowd) are byte-identical to the baseline's, by digest. The planner's tests pass with the renamed note in ci/tiers-test.py, and every suite whose files changed passes.",
+  "plants": [
+    "P1: a family id put back into a comment in src/. Predicted red set: that file and line alone.",
+    "P2: a renamed note's old path put back in docs/MAP.md. Predicted red set: that line alone.",
+    "P3: a new non-Markdown file carrying a decision id. Predicted red set: that file and line alone."
+  ],
+  "prediction": "The row passes at the head on every tracked text file; a family id anywhere in tracked text or paths, outside the five transcripts, reddens it by file and line; burrow's binaries are unchanged.",
+  "takes": "Each plant's red set is measured once before its take. In the pinned image with --network none, 2 CPUs and 6 GiB, a scratch HOME and TMPDIR and SHELL=/bin/sh: the row red at its own commit; at the head, the row, the binaries' digests against the baseline's on both tiers, the planner's tests and every suite whose tools changed; each plant once. No retries.",
+  "cost": "None at run time; the row reads about two hundred files.",
+  "unchanged": "burrow's source code and behaviour; every row's verdict; the transcripts' bytes."
+}
