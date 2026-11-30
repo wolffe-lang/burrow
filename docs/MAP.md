@@ -36,6 +36,7 @@ clone, fetch and push byte for byte as the pinned `ssh` does
 | `src/keygen.lu` | `burrow-keygen`: `-t ed25519`, `-y`, `-l` |
 | `src/kexprobe.lu` | a row program, never installed or built `--static`: the first exchange with strict kex waived through the transport's library option, for `downgrade-caught`; burrow's command line has no waiver on any tier |
 | `src/config` | the command line and `~/.ssh/config` (`Host`, `Match host`), first value wins, refusals by name |
+| `src/account` | the account burrow runs as: its line in `/etc/passwd`, read bounded (4 MiB) and held strictly; its home behind `~`, its name the default user; with no line, `HOME` and `USER` |
 | `src/wire` | RFC 4251 §5's data types, read and written; `ct_eq`, the constant-time comparison |
 | `src/refuse` | every refusal by name (one error row), message numbers, disconnect reason codes |
 | `src/version` | the version exchange: banner lines, CR LF, the 255-byte bound |
@@ -193,6 +194,7 @@ the reason code below when the connection can still carry one, and exits 255.
 | `channel_unknown` | a message for a channel burrow did not open | 2 |
 | `channel_closed` | data after the server's EOF or CLOSE (never written out) | 2 |
 | `window_exceeded`, `channel_packet_too_large`, `window_overflow` | data past burrow's window or maximum packet, or an adjustment past 2^32 − 1 | 2 |
+| `account_malformed`, `account_unknown`, `tilde_user_unknown` | the account: `/etc/passwd` over 4 MiB or unreadable, or the uid's line (or `~name`'s) malformed or over 4096 bytes; no line and no absolute `HOME`, or no user name at all; `~name/` for a name with no line (the pinned `ssh`'s `tilde_expand: No such user NAME` first) | (no connection) |
 | `option_unknown`, `option_unsupported`, `config_unsupported`, `usage` | the command line or `~/.ssh/config`: a flag or keyword `ssh` lacks (its "Bad configuration option" line), one burrow lacks, a value burrow does not take, a config construct burrow does not read, no destination | (no connection) |
 
 Where the pinned `ssh` prints a line for the same failure, burrow prints that
