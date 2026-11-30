@@ -55,7 +55,7 @@ class Fixture:
             p.write_text('#!/bin/sh\nprintf \'%s\\n\' \''+tool[name]['version_line']+'\'\n')
             if name=='wolf':
                 with p.open('a') as out:
-                    out.write("printf '%s\\n' 'paired with lupin 0.1.61 (reference interpreter), pin 5f1f1c949582f53121e4047bc83c86f23ff72240'\n")
+                    out.write("printf '%s\\n' 'paired with lupin 0.1.63 (reference interpreter), pin 5f1f1c949582f53121e4047bc83c86f23ff72240'\n")
             p.chmod(0o755)
         (self.root/'.wolf-bin/std/STD-REV').write_text(tool['std']['rev']+'\n')
         target='x86_64-unknown-linux-gnu'
