@@ -29,10 +29,11 @@ GIT_BIN = GIT_ROOT / "opt" / "git" / "bin"
 GIT = GIT_BIN / "git"
 EXEC_PATH = GIT_ROOT / "opt" / "git" / "libexec" / "git-core"
 USER = "burrowtest"
-# The pinned ssh reads ~/.ssh from the passwd entry, never $HOME (measured,
-# bw03); burrow reads $HOME (R-bw02-4). The client is the container's own
-# user, so each row installs its .ssh there and sets HOME to it: both
-# clients read the same files. Only ever inside the pinned container.
+# The pinned ssh reads ~/.ssh from the passwd entry, never $HOME (measured),
+# and so does burrow (HOME only when its uid has no passwd line). The client
+# is the container's own user, so each row installs its .ssh there and sets
+# HOME to it as well: both clients read the same files. Only ever inside the
+# pinned container.
 PW_HOME = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir)
 class Fail(Exception):
     pass

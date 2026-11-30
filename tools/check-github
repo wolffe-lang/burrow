@@ -5,8 +5,8 @@
     tools/in-container python3 -I tools/check-github --probe
 
 burrow as `ssh` and the pinned ssh each run `ssh -T git@github.com` from a
-home with no identity at all (the container user's, which the pinned ssh
-reads from the passwd entry and burrow from $HOME) and a known_hosts
+home with no identity at all (the container user's, which both clients
+read from the passwd entry) and a known_hosts
 holding only GitHub's
 published ed25519 line (ci/github-known-hosts, from api.github.com/meta;
 docs/SOURCES.md), checked strictly. No account and no key is used, and
@@ -73,8 +73,8 @@ def probe():
     return ""
 
 
-# The pinned ssh reads ~/.ssh from the passwd entry, never $HOME (measured);
-# burrow reads $HOME. Both get the container user's own home, holding only
+# The pinned ssh and burrow read ~/.ssh from the passwd entry, never $HOME
+# (measured for ssh). Both get the container user's own home, holding only
 # the published known_hosts line. Only ever inside the pinned container.
 PW_HOME = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir)
 

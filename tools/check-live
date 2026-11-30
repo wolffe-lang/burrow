@@ -141,8 +141,8 @@ class Live:
             b = WORK / f"via-{client}"
             b.mkdir()
             (b / "ssh").symlink_to(target)
-        # The client's home: the container user's own (the pinned ssh reads
-        # the passwd entry's, burrow $HOME); the key named, never copied.
+        # The client's home: the container user's own (both clients read the
+        # passwd entry's); the key named, never copied.
         if os.environ.get("BURROW_IN_CONTAINER") != "1":
             raise SystemExit("check-live: refusing to replace ~/.ssh outside the pinned container")
         clear_home()

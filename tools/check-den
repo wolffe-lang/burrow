@@ -18,8 +18,8 @@ proves `SendEnv`, the `env` request and `AcceptEnv` carried it.
 
 Each row runs den twice, with PATH's `ssh` a link to burrow and then a
 link to the pinned ssh (one HOME, key and sshd: the row's .ssh installed as
-the container user's own, since the pinned ssh reads the passwd entry's
-home and burrow reads $HOME; the server repositories
+the container user's own, since both clients read the passwd entry's
+home; the server repositories
 reset from one template, the local destination at the same path), and
 compares den's exit code, stdout and stderr byte for byte, the local
 repository (HEAD, refs, objects, worktree files), the server repository
