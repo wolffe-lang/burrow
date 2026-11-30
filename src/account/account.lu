@@ -125,7 +125,7 @@ pub fn local(
     if a.found {
         return a
     }
-    if !home.starts_with("/") {
+    if !home.starts_with("/") || uid >= 0 {
         return account_unknown
     }
     Account { found: false, name: if user != "" then user else logname, home: home }
