@@ -29,6 +29,7 @@ import hmac
 import os
 import pathlib
 import pty
+import pwd
 import re
 import select
 import shutil
@@ -603,6 +604,494 @@ def key_readable_nothing_listening():
 def key_readable_no_key_bytes():
     """burrow under -vvv: no private key byte of a readable file anywhere, no login by it."""
     return readable_rows("key-readable-no-key-bytes", ["f1", "f2", "f3"], verbose=True)
+
+
+# ---- the home directory and the local user name -------------------------------------------
+# ci/home-account-contract.json: burrow takes `~` and the local user name from the password database's line for its
+# uid, as the pinned ssh does, and parses that line strictly; with no line it keeps HOME and USER/LOGNAME. These rows
+# write in account homes (/root, /home/burrowtest, /home/first, /home/second) and may add a line to /etc/passwd:
+# every such path must be absent before the row, and is removed after it, and /etc/passwd is restored byte for byte.
+PASSWD = pathlib.Path("/etc/passwd")
+NOUID = 54321
+SET_UID_LINE = re.compile(rb"debug1: permanently_set_uid: [^\n]*\n")
+
+
+class HomeRig:
+    """One home row's run directory, keys and sshd: HOME a scratch directory, the account's home from passwd."""
+
+    def __init__(self, d):
+        self.d = d
+        self.root = pathlib.Path(pwd.getpwuid(0).pw_dir)
+        self.home = d / "home"
+        (self.home / ".ssh").mkdir(parents=True, mode=0o700)
+        self.outside = []
+        self.names = {}
+        self.pubs = []
+        self.passwd = PASSWD.read_bytes()
+        check(f":{NOUID}:".encode() not in self.passwd, f"harness: /etc/passwd already names uid {NOUID}")
+        self.kh = d / "kh"
+
+    def claim(self, *paths):
+        """Paths outside the run directory this row may write: each must be absent now, and goes at the end."""
+        for p in paths:
+            p = pathlib.Path(p)
+            check(not p.exists() and not p.is_symlink(), f"harness: {p} exists before the row")
+            self.outside.append(p)
+
+    def mkdir(self, p, owner=None):
+        p = pathlib.Path(p)
+        if not p.exists():
+            self.claim(p)
+            p.mkdir(mode=0o700, parents=True)
+        if owner is not None:
+            os.chown(p, owner, owner)
+        return p
+
+    def key(self, path, name, owner=None, authorized=True):
+        path = pathlib.Path(path)
+        if not str(path).startswith(str(self.d)):
+            self.claim(path, str(path) + ".pub")
+        pub = keypair(path)
+        self.names[oraclelib.fingerprint(pub)] = name
+        if owner is not None:
+            os.chown(path, owner, owner)
+            os.chown(pub, owner, owner)
+        if authorized:
+            self.pubs.append(str(pub))
+        return path
+
+    def cleanup(self):
+        for p in reversed(self.outside):
+            if p.is_dir() and not p.is_symlink():
+                shutil.rmtree(p, ignore_errors=True)
+            elif p.exists() or p.is_symlink():
+                p.unlink()
+        if PASSWD.read_bytes() != self.passwd:
+            PASSWD.write_bytes(self.passwd)
+        check(PASSWD.read_bytes() == self.passwd, "harness: /etc/passwd was not restored")
+        left = [str(p) for p in self.outside if p.exists()]
+        check(not left, f"harness: left behind {left}")
+
+
+def settle(s, secs=3.0):
+    """sshd's log once it has stopped growing (a login's last lines come after the client exits)."""
+    deadline = time.monotonic() + secs
+    last, still = -1, 0
+    while time.monotonic() < deadline:
+        n = len(s.log_text())
+        still = still + 1 if n == last else 0
+        if still >= 3:
+            break
+        last = n
+        time.sleep(0.1)
+    return s.log_text()
+
+
+def client(rig, s, who, args, env, user=None, files=()):
+    """One client's run: (exit, stdout, stderr, keys offered, users and keys accepted, files written)."""
+    prog = SSH if who == "ssh" else str(as_ssh(rig.d))
+    before = len(settle(s)) if s else 0
+    r = subprocess.run([prog] + args, stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=60, user=user)
+    log = settle(s)[before:] if s else ""
+    offered = [rig.names.get(fp, fp) for fp in re.findall(r"test pkalg ssh-ed25519 pkblob ED25519 (SHA256:\S+)", log)]
+    accepted = [(u, rig.names.get(fp, fp)) for u, fp in re.findall(r"Accepted publickey for (\S+) .*ED25519 (SHA256:\S+)", log)]
+    conns = log.count("Connection from")
+    wrote = []
+    for f in files:
+        f = pathlib.Path(f)
+        if f.exists():
+            wrote.append(str(f))
+            f.unlink()
+    return {"exit": r.returncode, "out": r.stdout, "err": r.stderr, "offered": offered, "accepted": accepted,
+            "conns": conns, "wrote": wrote}
+
+
+def alike(sh, b, s, set_aside=False):
+    """The first way burrow's run differs from ssh's, or None. burrow's own `burrow: <name>:` lines are set aside,
+    and with `set_aside` ssh's stray `debug1: permanently_set_uid` line too."""
+    serr = SET_UID_LINE.sub(b"", s["err"]) if set_aside else s["err"]
+    for k, bv, sv in (("exit", b["exit"], s["exit"]), ("stdout", b["out"], s["out"]),
+                      ("stderr", mirrored_only(b["err"]), serr), ("offered", b["offered"], s["offered"]),
+                      ("accepted", b["accepted"], s["accepted"]), ("wrote", b["wrote"], s["wrote"])):
+        if bv != sv:
+            return f"{sh} {k}: burrow {str(bv)[:90]} ssh {str(sv)[:90]}"
+    return None
+
+
+def shown(rig, x):
+    return str(x).replace(str(rig.d), "$D")
+
+
+def home_env(rig, home=True, **extra):
+    e = {"PATH": "/usr/bin:/bin", "USER": "root", "LOGNAME": "root", "LC_ALL": "C", "SHELL": "/bin/sh"}
+    if home:
+        e["HOME"] = str(rig.home)
+    e.update(extra)
+    return {k: v for k, v in e.items() if v is not None}
+
+
+def compare_shapes(rig, s, shapes, out):
+    """Runs (id, setup, args, env, user, files, teardown, set_aside) shapes with both clients; names each failure."""
+    failed = []
+    for sh, setup, args, env, user, files, teardown, set_aside in shapes:
+        setup()
+        try:
+            rs = client(rig, s, "ssh", args, env, user, files)
+            rb = client(rig, s, "burrow", args, env, user, files)
+        finally:
+            teardown()
+        out.append(f"{sh}: {' '.join(shown(rig, a) for a in args)}\n  ssh {shown(rig, rs)}\n  burrow {shown(rig, rb)}")
+        why = alike(sh, rb, rs, set_aside)
+        if why:
+            failed.append(why)
+    return failed
+
+
+def nothing():
+    pass
+
+
+@row
+def home_from_passwd():
+    """The default files and `~` in values come from the password database's home, not HOME (h1–h18)."""
+    d = run_dir("home-from-passwd")
+    rig = HomeRig(d)
+    out, failed = [], []
+    try:
+        r, h = rig.root, rig.home
+        rig.mkdir(r / ".ssh")
+        rig.claim(r / ".ssh" / "known_hosts", r / ".ssh" / "config", r / "kh2", r / "gkh", r / "kh3",
+                  r / ".ssh" / "id_ed25519.away", r / ".ssh" / "id_ed25519.pub.away")
+        rig.key(h / ".ssh" / "id_ed25519", "home-default")
+        rig.key(r / ".ssh" / "id_ed25519", "passwd-default")
+        rig.key(h / "k", "home-tilde")
+        rig.key(r / "k", "passwd-tilde")
+        kabs = rig.key(d / "k_abs", "absolute")
+        with oraclelib.Sshd(d / "sshd", authorized=rig.pubs) as s:
+            line = s.known_hosts_line()
+            rig.kh.write_text(line)
+            os.chmod(rig.kh, 0o644)
+            port = str(s.port)
+            base = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", port]
+            login = ["-l", USER, "127.0.0.1", "echo", "ok"]
+            khabs = ["-o", f"UserKnownHostsFile={rig.kh}"]
+            strict = ["-o", "StrictHostKeyChecking=yes"]
+            idabs = ["-i", str(kabs)]
+            env = home_env(rig)
+
+            def away(p):
+                return lambda: (os.replace(p, str(p) + ".away"), os.replace(str(p) + ".pub", str(p) + ".pub.away"))
+
+            def back(p):
+                return lambda: (os.replace(str(p) + ".away", p), os.replace(str(p) + ".pub.away", str(p) + ".pub"))
+
+            def write(p, text):
+                return lambda: pathlib.Path(p).write_text(text)
+
+            def gone(p):
+                return lambda: pathlib.Path(p).unlink()
+
+            cfg = (f"Port {port}\nUser {USER}\nIdentityFile {kabs}\nIdentitiesOnly yes\nBatchMode yes\n"
+                   f"UserKnownHostsFile {rig.kh}\n")
+            (d / "cfg-id").write_text(f"IdentityFile ~/k\nIdentitiesOnly yes\nBatchMode yes\nUserKnownHostsFile {rig.kh}\n")
+            (d / "cfg-kh").write_text("UserKnownHostsFile ~/kh3\nStrictHostKeyChecking yes\n")
+            plain = base + ["-o", "UserKnownHostsFile=/dev/null"]
+            shapes = [
+                ("h1", nothing, base + khabs + login, env, None, (), nothing, False),
+                ("h2", away(r / ".ssh" / "id_ed25519"), base + khabs + login, env, None, (), back(r / ".ssh" / "id_ed25519"), False),
+                ("h3", away(h / ".ssh" / "id_ed25519"), base + khabs + login, env, None, (), back(h / ".ssh" / "id_ed25519"), False),
+                ("h4", write(h / ".ssh" / "known_hosts", line), base + strict + idabs + login, env, None, (), gone(h / ".ssh" / "known_hosts"), False),
+                ("h5", write(r / ".ssh" / "known_hosts", line), base + strict + idabs + login, env, None, (), gone(r / ".ssh" / "known_hosts"), False),
+                ("h6", nothing, base + ["-o", "StrictHostKeyChecking=accept-new"] + idabs + login, env, None,
+                 (h / ".ssh" / "known_hosts", r / ".ssh" / "known_hosts"), nothing, False),
+                ("h7", write(h / ".ssh" / "config", cfg), ["127.0.0.1", "echo", "ok"], env, None, (), gone(h / ".ssh" / "config"), False),
+                ("h8", write(r / ".ssh" / "config", cfg), ["127.0.0.1", "echo", "ok"], env, None, (), gone(r / ".ssh" / "config"), False),
+                ("h9", nothing, base + khabs + ["-i", "~/k"] + login, env, None, (), nothing, False),
+                ("h10", write(h / "kh2", line), base + strict + idabs + ["-o", "UserKnownHostsFile=~/kh2"] + login, env, None, (), gone(h / "kh2"), False),
+                ("h11", write(r / "kh2", line), base + strict + idabs + ["-o", "UserKnownHostsFile=~/kh2"] + login, env, None, (), gone(r / "kh2"), False),
+                ("h12", nothing, ["-F", str(d / "cfg-id"), "-p", port] + login, env, None, (), nothing, False),
+                ("h13", nothing, base + khabs + ["-o", "IdentityFile=~/k"] + login, env, None, (), nothing, False),
+                ("h14", nothing, base + khabs + login, home_env(rig, home=False), None, (), nothing, False),
+                ("h15", write(h / "gkh", line), plain + strict + idabs + ["-o", "GlobalKnownHostsFile=~/gkh"] + login, env, None, (), gone(h / "gkh"), False),
+                ("h16", write(r / "gkh", line), plain + strict + idabs + ["-o", "GlobalKnownHostsFile=~/gkh"] + login, env, None, (), gone(r / "gkh"), False),
+                ("h17", write(h / "kh3", line), ["-F", str(d / "cfg-kh"), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", port] + idabs + login,
+                 env, None, (), gone(h / "kh3"), False),
+                ("h18", write(r / "kh3", line), ["-F", str(d / "cfg-kh"), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", port] + idabs + login,
+                 env, None, (), gone(r / "kh3"), False),
+            ]
+            failed = compare_shapes(rig, s, shapes, out)
+    finally:
+        compare(d, "\n".join(out) + "\n")
+        rig.cleanup()
+    check(not failed, f"{len(failed)} of 18 shapes: " + "; ".join(failed))
+    return "18 shapes alike: the default files and `~` in values from the passwd home"
+
+
+@row
+def home_other_account():
+    """Another account (burrowtest) uses its own passwd home, not HOME (i1)."""
+    d = run_dir("home-other-account")
+    rig = HomeRig(d)
+    out, failed = [], []
+    bt = pwd.getpwnam(USER)
+    try:
+        hb = d / "home-bt"
+        for p in (hb, hb / ".ssh"):
+            p.mkdir(mode=0o700, exist_ok=True)
+            os.chown(p, bt.pw_uid, bt.pw_gid)
+        btssh = rig.mkdir(pathlib.Path(bt.pw_dir) / ".ssh", bt.pw_uid)
+        rig.key(hb / ".ssh" / "id_ed25519", "bt-home-default", bt.pw_uid)
+        rig.key(btssh / "id_ed25519", "bt-passwd-default", bt.pw_uid)
+        with oraclelib.Sshd(d / "sshd", authorized=rig.pubs) as s:
+            rig.kh.write_text(s.known_hosts_line())
+            os.chmod(rig.kh, 0o644)
+            env = home_env(rig, HOME=str(hb), USER=USER, LOGNAME=USER)
+            args = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port),
+                    "-o", f"UserKnownHostsFile={rig.kh}", "-l", USER, "127.0.0.1", "echo", "ok"]
+            failed = compare_shapes(rig, s, [("i1", nothing, args, env, bt.pw_uid, (), nothing, False)], out)
+    finally:
+        compare(d, "\n".join(out) + "\n")
+        rig.cleanup()
+    check(not failed, "; ".join(failed))
+    return "burrowtest's own passwd home"
+
+
+@row
+def home_tilde_user():
+    """`~name/` expands from that user's passwd line; an unknown name refuses with ssh's line (t1–t4)."""
+    d = run_dir("home-tilde-user")
+    rig = HomeRig(d)
+    out, failed = [], []
+    try:
+        check(b"\nnosuchuser:" not in b"\n" + rig.passwd, "harness: /etc/passwd names nosuchuser")
+        rig.key(rig.root / "k", "passwd-tilde")
+        kabs = rig.key(d / "k_abs", "absolute")
+        with oraclelib.Sshd(d / "sshd", authorized=rig.pubs) as s:
+            rig.kh.write_text(s.known_hosts_line())
+            base = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port)]
+            khabs = ["-o", f"UserKnownHostsFile={rig.kh}"]
+            login = ["-l", USER, "127.0.0.1", "echo", "ok"]
+            (d / "cfg").write_text("IdentityFile ~nosuchuser/k\n")
+            env = home_env(rig)
+            shapes = [
+                ("t1", nothing, base + khabs + ["-i", "~root/k"] + login, env, None, (), nothing, False),
+                ("t2", nothing, base + khabs + ["-i", "~nosuchuser/k"] + login, env, None, (), nothing, False),
+                ("t3", nothing, base + ["-o", "StrictHostKeyChecking=yes", "-i", str(kabs), "-o", "UserKnownHostsFile=~nosuchuser/kh"] + login,
+                 env, None, (), nothing, False),
+                ("t4", nothing, ["-F", str(d / "cfg"), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port)] + khabs + login,
+                 env, None, (), nothing, False),
+            ]
+            failed = compare_shapes(rig, s, shapes, out)
+    finally:
+        compare(d, "\n".join(out) + "\n")
+        rig.cleanup()
+    check(not failed, f"{len(failed)} of 4 shapes: " + "; ".join(failed))
+    return "4 shapes alike: ~root/ and an unknown name"
+
+
+@row
+def user_from_passwd():
+    """With no -l the remote user is the passwd name, whatever USER and LOGNAME say (u1, u2); ssh's stray
+    `debug1: permanently_set_uid` line is set aside, not mirrored."""
+    d = run_dir("user-from-passwd")
+    rig = HomeRig(d)
+    out, failed = [], []
+    try:
+        kabs = rig.key(d / "k_abs", "absolute")
+        with oraclelib.Sshd(d / "sshd", authorized=rig.pubs) as s:
+            rig.kh.write_text(s.known_hosts_line())
+            args = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port),
+                    "-o", f"UserKnownHostsFile={rig.kh}", "-i", str(kabs), "127.0.0.1", "id", "-un"]
+            shapes = [
+                ("u1", nothing, args, home_env(rig, USER=USER, LOGNAME=USER), None, (), nothing, True),
+                ("u2", nothing, args, home_env(rig, USER=None, LOGNAME=None), None, (), nothing, True),
+            ]
+            failed = compare_shapes(rig, s, shapes, out)
+    finally:
+        compare(d, "\n".join(out) + "\n")
+        rig.cleanup()
+    check(not failed, f"{len(failed)} of 2 shapes: " + "; ".join(failed))
+    return "2 shapes alike: the passwd name, ssh's debug line set aside"
+
+
+@row
+def home_planted_ignored():
+    """HOME holding a planted config, identity and known_hosts: with a passwd line none of the three is read (x1–x3)."""
+    d = run_dir("home-planted-ignored")
+    rig = HomeRig(d)
+    out, failed, log = [], [], ""
+    try:
+        h = rig.home
+        rig.key(h / ".ssh" / "id_ed25519", "planted")
+        kabs = rig.key(d / "k_abs", "absolute")
+        rig.claim(rig.root / ".ssh" / "config", rig.root / ".ssh" / "id_ed25519", rig.root / ".ssh" / "known_hosts")
+        with oraclelib.Sshd(d / "sshd", authorized=rig.pubs) as s:
+            line = s.known_hosts_line()
+            rig.kh.write_text(line)
+            (h / ".ssh" / "known_hosts").write_text(line)
+            (h / ".ssh" / "config").write_text(f"Port {s.port}\nUser {USER}\nIdentitiesOnly yes\nBatchMode yes\n")
+            base = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port)]
+            login = ["-l", USER, "127.0.0.1", "echo", "ok"]
+            env = home_env(rig)
+            shapes = [
+                ("x1", nothing, ["127.0.0.1", "echo", "ok"], env, None, (), nothing, False),
+                ("x2", nothing, base + ["-o", f"UserKnownHostsFile={rig.kh}"] + login, env, None, (), nothing, False),
+                ("x3", nothing, base + ["-o", "StrictHostKeyChecking=yes", "-i", str(kabs)] + login, env, None, (), nothing, False),
+            ]
+            failed = compare_shapes(rig, s, shapes, out)
+            log = settle(s)
+    finally:
+        compare(d, "\n".join(out) + "\n")
+        rig.cleanup()
+    planted = [fp for fp, n in rig.names.items() if n == "planted"][0]
+    if planted in log:
+        failed.append("sshd was offered the planted key")
+    check(not failed, f"{len(failed)} failures: " + "; ".join(failed))
+    return "3 shapes alike; the planted config, identity and known_hosts never read"
+
+
+def nouid_home(rig, name):
+    hn = rig.d / name
+    for p in (hn, hn / ".ssh"):
+        p.mkdir(mode=0o700, exist_ok=True)
+        os.chown(p, NOUID, NOUID)
+    return hn
+
+
+@row
+def home_no_passwd_line_ssh():
+    """The pinned ssh, as a uid with no passwd line, refuses: `No user exists for uid N` (n1). burrow does not follow
+    it (home-no-passwd-line-fallback)."""
+    d = run_dir("home-no-passwd-line-ssh")
+    rig = HomeRig(d)
+    r = None
+    try:
+        hn = nouid_home(rig, "home-n")
+        r = subprocess.run([SSH, "-G", "-F", "none", "127.0.0.1"], stdin=subprocess.DEVNULL, capture_output=True,
+                           env=home_env(rig, HOME=str(hn), USER="nouser", LOGNAME="nouser"), timeout=60, user=NOUID)
+        compare(d, f"n1: ssh exit {r.returncode} stderr {r.stderr!r}\n")
+    finally:
+        rig.cleanup()
+    check(r is not None and r.returncode == 255 and r.stderr == f"No user exists for uid {NOUID}\r\n".encode(),
+          f"ssh exit {r.returncode} stderr {r.stderr!r}")
+    return "ssh refuses a uid with no passwd line"
+
+
+@row
+def home_no_passwd_line_fallback():
+    """burrow, as a uid with no passwd line, keeps HOME: it logs in with HOME's default key (n2), a stated difference
+    from ssh's refusal."""
+    d = run_dir("home-no-passwd-line-fallback")
+    rig = HomeRig(d)
+    out, b = [], None
+    try:
+        hn = nouid_home(rig, "home-n")
+        rig.key(hn / ".ssh" / "id_ed25519", "nouid-home-default", NOUID)
+        with oraclelib.Sshd(d / "sshd", authorized=rig.pubs) as s:
+            rig.kh.write_text(s.known_hosts_line())
+            os.chmod(rig.kh, 0o644)
+            args = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port),
+                    "-o", f"UserKnownHostsFile={rig.kh}", "-l", USER, "127.0.0.1", "echo", "ok"]
+            b = client(rig, s, "burrow", args, home_env(rig, HOME=str(hn), USER="nouser", LOGNAME="nouser"), NOUID)
+            out.append(f"n2: burrow {shown(rig, b)}")
+    finally:
+        compare(d, "\n".join(out) + "\n")
+        rig.cleanup()
+    check(b is not None and b["exit"] == 0 and b["out"] == b"ok\n" and b["accepted"] == [(USER, "nouid-home-default")],
+          f"burrow exit {b['exit']} stdout {b['out']!r} accepted {b['accepted']} stderr {tail(b['err'])}")
+    return "HOME's key, as before"
+
+
+@row
+def account_unknown_refused():
+    """With no passwd line and no usable HOME or name, burrow refuses as account_unknown before connecting, never
+    sending an empty user name (v1–v3)."""
+    d = run_dir("account-unknown-refused")
+    rig = HomeRig(d)
+    out, failed = [], []
+    try:
+        hn = nouid_home(rig, "home-n")
+        k = rig.key(hn / "k", "nouid-key", NOUID)
+        with oraclelib.Sshd(d / "sshd", authorized=rig.pubs) as s:
+            rig.kh.write_text(s.known_hosts_line())
+            os.chmod(rig.kh, 0o644)
+            base = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port),
+                    "-o", f"UserKnownHostsFile={rig.kh}", "-i", str(k)]
+            shapes = [
+                ("v1", base + ["127.0.0.1", "true"], home_env(rig, home=False, USER=None, LOGNAME=None)),
+                ("v2", base + ["127.0.0.1", "true"], home_env(rig, HOME=str(hn), USER=None, LOGNAME=None)),
+                ("v3", base + ["-l", USER, "127.0.0.1", "true"], home_env(rig, home=False, USER="nouser", LOGNAME="nouser")),
+            ]
+            for sh, args, env in shapes:
+                b = client(rig, s, "burrow", args, env, NOUID)
+                out.append(f"{sh}: burrow {shown(rig, b)}")
+                if b["exit"] != 255 or not re.search(rb"^burrow: account_unknown: ", b["err"], re.M) or b["conns"] != 0:
+                    failed.append(f"{sh} exit {b['exit']} connections {b['conns']} stderr {tail(b['err'], 160)}")
+    finally:
+        compare(d, "\n".join(out) + "\n")
+        rig.cleanup()
+    check(not failed, f"{len(failed)} of 3 shapes: " + "; ".join(failed))
+    return "3 shapes refused as account_unknown, no connection"
+
+
+@row
+def account_passwd_strict():
+    """The uid's passwd line is parsed strictly: the first of two lines is taken (p1, as ssh), and six fields, an empty
+    or relative home, a 5000-byte line or a non-numeric gid refuse as account_malformed before connecting (p2–p6),
+    where the pinned ssh logs in (p2–p5) or refuses with its own line (p6)."""
+    d = run_dir("account-passwd-strict")
+    rig = HomeRig(d)
+    out, failed = [], []
+    try:
+        hp = nouid_home(rig, "home-p")
+        k = rig.key(hp / "k", "nouid-key", NOUID)
+        rig.claim("/home/first", "/home/second")
+        first = rig.mkdir("/home/first/.ssh", NOUID)
+        os.chown("/home/first", NOUID, NOUID)
+        second = rig.mkdir("/home/second/.ssh", NOUID)
+        os.chown("/home/second", NOUID, NOUID)
+        rig.key(first / "id_ed25519", "first", NOUID)
+        rig.key(second / "id_ed25519", "second", NOUID)
+        with oraclelib.Sshd(d / "sshd", authorized=rig.pubs) as s:
+            rig.kh.write_text(s.known_hosts_line())
+            os.chmod(rig.kh, 0o644)
+            base = ["-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-p", str(s.port),
+                    "-o", f"UserKnownHostsFile={rig.kh}"]
+            login = ["-l", USER, "127.0.0.1", "echo", "ok"]
+            env = home_env(rig, HOME=str(hp), USER="nouser", LOGNAME="nouser")
+
+            def with_lines(text):
+                return lambda: PASSWD.write_bytes(rig.passwd + text.encode())
+
+            def restore():
+                PASSWD.write_bytes(rig.passwd)
+
+            two = (f"first:x:{NOUID}:{NOUID}::/home/first:/bin/sh\nsecond:x:{NOUID}:{NOUID}::/home/second:/bin/sh\n")
+            failed = compare_shapes(rig, s, [("p1", with_lines(two), base + login, env, NOUID, (), restore, False)], out)
+            bad = [
+                ("p2", f"six:x:{NOUID}:{NOUID}::/home/six\n", (0, None)),
+                ("p3", f"nohome:x:{NOUID}:{NOUID}:::/bin/sh\n", (0, None)),
+                ("p4", f"rel:x:{NOUID}:{NOUID}::home/rel:/bin/sh\n", (0, None)),
+                ("p5", f"big:x:{NOUID}:{NOUID}:{'c' * 5000}:/home/big:/bin/sh\n", (0, None)),
+                ("p6", f"badgid:x:{NOUID}:abc::/home/badgid:/bin/sh\n", (255, f"No user exists for uid {NOUID}\r\n".encode())),
+            ]
+            for sh, text, (sexit, serr) in bad:
+                with_lines(text)()
+                try:
+                    rs = client(rig, s, "ssh", base + ["-i", str(k)] + login, env, NOUID)
+                    rb = client(rig, s, "burrow", base + ["-i", str(k)] + login, env, NOUID)
+                finally:
+                    restore()
+                out.append(f"{sh}: ssh {shown(rig, rs)}\n  burrow {shown(rig, rb)}")
+                if rs["exit"] != sexit or (serr is not None and rs["err"] != serr):
+                    failed.append(f"{sh} harness: ssh exit {rs['exit']} stderr {tail(rs['err'], 120)}")
+                if rb["exit"] != 255 or not re.search(rb"^burrow: account_malformed: ", rb["err"], re.M) or rb["conns"] != 0:
+                    failed.append(f"{sh} burrow exit {rb['exit']} connections {rb['conns']} stderr {tail(rb['err'], 160)}")
+    finally:
+        compare(d, "\n".join(out) + "\n")
+        rig.cleanup()
+    check(not failed, f"{len(failed)} failures: " + "; ".join(failed))
+    return "the first of two lines; five malformed lines refused, no connection"
 
 
 # ---- known_hosts -------------------------------------------------------------------
