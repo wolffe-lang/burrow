@@ -93,7 +93,7 @@ first), and nothing else from it:
 |---|---|---|
 | `ssh.1` | `a9626bad0a33076acd1549d9bf3d8d2c0034004f5447cea57cf96f13375548ea` | SYNOPSIS, DESCRIPTION (the destination forms, the command joined by spaces), `-F -i -l -o -p -T -v`, EXIT STATUS; later: `-t`, AUTHENTICATION's known hosts paragraph and its no-command, pty and transparent-session paragraphs, FILES (`/etc/ssh/ssh_known_hosts`) |
 | `ssh-keygen.1` | `d4053a38a1616d22eb6ea875696029c0ea1351b4d9218b94c48830c3eb206bf7` | DESCRIPTION, `-C -f -H -l -N -q -t -y`, FILES |
-| `ssh_config.5` | `5b196bcd9b4f49f94ee903fede196e02035521fb21f9060a51030d1fd2d4eb34` | DESCRIPTION (first value wins), `Host`, `Match`, PATTERNS, the keyword list, and the entries of every keyword burrow takes; later: `GlobalKnownHostsFile`, `RequestTTY` |
+| `ssh_config.5` | `5b196bcd9b4f49f94ee903fede196e02035521fb21f9060a51030d1fd2d4eb34` | DESCRIPTION (first value wins), `Host`, `Match`, PATTERNS, the keyword list, and the entries of every keyword burrow takes; later: `GlobalKnownHostsFile`, `RequestTTY`, TOKENS' `%d` line (the home behind `~`: the manual names it the user's home directory and does not say where it comes from, which was measured) |
 | `sshd.8` | `effa773e96d537f09df9ff54925a4d6f5cf7193b1e8667898f77f96290992e9c` | SSH_KNOWN_HOSTS FILE FORMAT (read again later: a match in either file is accepted); for B4, AUTHORIZED_KEYS FILE FORMAT's `command="command"` (`SSH_ORIGINAL_COMMAND`) and LOGIN PROCESS |
 
 ## The oracle, as a black box
