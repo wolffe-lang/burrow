@@ -1,0 +1,110 @@
+//! member: false
+
+// The account burrow runs as (ci/home-account-contract.json):
+// - the uid's passwd line, and the first of two;
+// - lines that cannot be the uid's passed over;
+// - the strict rules, with a line over the cap refused;
+// - a line looked up by name (for `~name/`), and the 4 MiB cap;
+// - the fallback to HOME and USER or LOGNAME when there is no line.
+use account
+use wire
+
+fn t(s: str) -> List[byte] {
+    wire.bytes_of(s)
+}
+
+// `n` copies of `c`, built by doubling.
+fn rep(c: str, n: int) -> str {
+    var s = c
+    while s.len < n {
+        s = s + s
+    }
+    s[0..n]
+}
+
+fn shown(a: account.Account) -> str {
+    if a.found then "{a.name} {a.home}" else "none"
+}
+
+fn uid_of(text: List[byte], n: int) -> str {
+    let a = account.by_uid(text, n) else |e| {
+        return "{e}"
+    }
+    shown(a)
+}
+
+fn uid(text: str, n: int) -> str {
+    uid_of(t(text), n)
+}
+
+fn named(text: str, name: str) -> str {
+    let a = account.by_name(t(text), name) else |e| {
+        return "{e}"
+    }
+    shown(a)
+}
+
+fn local(text: str, n: int, home: str, user: str, logname: str) -> str {
+    let a = account.local(t(text), n, home, user, logname) else |e| {
+        return "{e}"
+    }
+    "{a.found} {a.name} {a.home}"
+}
+
+fn main() {
+    let root = "root:x:0:0:root:/root:/bin/sh\n"
+    // Found, and the first of two lines for one uid.
+    assert(uid(root + "w:x:1000:1000:W:/home/w:/bin/sh\n", 1000) == "w /home/w")
+    assert(uid("a:x:7:7::/home/a:/bin/sh\nb:x:7:7::/home/b:/bin/sh\n", 7) == "a /home/a")
+    // Passed over: blank, a comment, compatibility lines, a short line,
+    // a uid field that is not a decimal id; then no line.
+    let noise = "\n#c:x:7:7::/c:/bin/sh\n+:x:7:7::/p:/bin/sh\n-x:x:7:7::/m:/bin/sh\nshort:x\nbad:x:7x:7::/b:/bin/sh\n"
+    assert(uid(noise, 7) == "none")
+    assert(uid(noise + "ok:x:7:7::/home/ok:/bin/sh\n", 7) == "ok /home/ok")
+    // The uid's line refused.
+    var refused = List[str]()
+    (mut refused).push("six:x:7:7::/home/six\n")
+    (mut refused).push("eight:x:7:7::/home/e:/bin/sh:x\n")
+    (mut refused).push(":x:7:7::/home/n:/bin/sh\n")
+    (mut refused).push("a b:x:7:7::/home/n:/bin/sh\n")
+    (mut refused).push("g:x:7:abc::/home/g:/bin/sh\n")
+    (mut refused).push("e:x:7:7:::/bin/sh\n")
+    (mut refused).push("r:x:7:7::home/r:/bin/sh\n")
+    (mut refused).push("c:x:7:7::/home/c\tx:/bin/sh\n")
+    for line in refused {
+        assert(uid(line, 7) == "account_malformed")
+    }
+    var bad = t("u:x:7:7::/home/")
+    (mut bad).push(255 as byte)
+    for b in t(":/bin/sh\n") {
+        (mut bad).push(b)
+    }
+    assert(uid_of(bad, 7) == "account_malformed")
+    // The 4096-byte cap: exactly 4096 is taken; 4097, ours or before ours,
+    // refuses.
+    let at_cap = "ok:x:7:7:" + rep("c", 4070) + ":/home/ok:/bin/sh"
+    assert(at_cap.len == 4096)
+    assert(uid(at_cap + "\n", 7) == "ok /home/ok")
+    assert(uid("ok:x:7:7:" + rep("c", 4071) + ":/home/ok:/bin/sh\n", 7) == "account_malformed")
+    assert(
+        uid("x:x:9:9:" + rep("c", 5000) + ":/home/x:/bin/sh\nok:x:7:7::/home/ok:/bin/sh\n", 7) ==
+            "account_malformed",
+    )
+    // By name.
+    assert(named(root, "root") == "root /root")
+    assert(named(root, "nosuchuser") == "none")
+    assert(named("w:x:1000:1000::rel:/bin/sh\n", "w") == "account_malformed")
+    // The file cap.
+    assert(account.within_cap(4194304) && !account.within_cap(4194305))
+    // The fallback, with no line for the uid.
+    assert(local(root, 0, "/elsewhere", "u", "l") == "true root /root")
+    assert(local(root, 7, "/home/h", "u", "l") == "false u /home/h")
+    assert(local(root, 7, "/home/h", "", "l") == "false l /home/h")
+    assert(local(root, 7, "/home/h", "", "") == "false  /home/h")
+    assert(local(root, 7, "", "u", "l") == "account_unknown")
+    assert(local(root, 7, "rel", "u", "l") == "account_unknown")
+    assert(local("six:x:7:7::/home/six\n", 7, "/home/h", "u", "l") == "account_malformed")
+    print(
+        "account: the uid's line and the first of two, six passed over, nine refused, the caps, by name, the fallback",
+    )
+}
