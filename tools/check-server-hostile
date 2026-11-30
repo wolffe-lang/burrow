@@ -503,8 +503,7 @@ def hostile_eow_sent_by_identification():
     burrowd takes a channel's messages in order, so by its CLOSE it has taken
     both packets."""
     cmd = b"exec 0<&-; echo closed; sleep 2; echo alive"
-    burrow = b"SSH-2.0-burrow_" + oraclelib.package_version().encode()
-    want = {b"SSH-2.0-OpenSSH_10.0": 1, burrow: 1, b"SSH-2.0-fakeclient_0": 0}
+    want = {b"SSH-2.0-OpenSSH_10.0": 1, b"SSH-2.0-burrow_0.1.0": 1, b"SSH-2.0-fakeclient_0": 0}
     wrong, notes = [], []
     with Server("hostile-eow-sent-by-identification") as s:
         for ident, n_want in want.items():
