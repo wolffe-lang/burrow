@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "baseline": "819339921e71057bdc596d0744f73c8582e25aa1",
+  "scope": "tools/check-rekey-trace.py's source pin moved to the current client source, and the guard run as a step of the linux job and of tools/gate, so that an edit to the pinned sources outside trace lines is red until the same change moves the pin",
+  "issue": "burrow#77",
+  "observed": {
+    "red": "At the baseline, `python3 -I tools/check-rekey-trace.py` prints `FAIL rekey-trace-source AssertionError: non-trace protocol source changed: src/burrow.lu`; rekey-trace-hooks, rekey-trace-gate and rekey-trace-schema pass. The guard was run in the pinned image, in a tree at the baseline.",
+    "history": "The pin was last moved at 3607ede (burrow#57). src/burrow.lu changed three times after it, and none moved the pin: cd8c116 (burrow#69), 6734540 (burrow#72) and 6c42421 (burrow#76). The issue's text names the first two. src/transport/transport.lu still matches its pin.",
+    "unseen": "No workflow runs the guard on its own. The linux job's crossing self-test loads its trace parser, not its rows, and tools/gate has no step for it."
+  },
+  "rule": "Each of src/burrow.lu and src/transport/transport.lu, with its trace lines removed, is held to a pinned SHA-256 in tools/check-rekey-trace.py. A change to either outside trace lines moves the pin in the same change, and the pin's comment keeps the digest before it and names the change that moved it. The guard runs in the linux job on every labelled pull request and trunk push, and in tools/gate's whole gauntlet.",
+  "red_first": "The wiring is committed before the pin moves: the guard as a linux-job step, a rekey-trace step in tools/gate, release-gate.yml regenerated from ci.yml by the pinned release adapter, and ci/local-gate-baseline.json's linux job moved with ci.yml. At that commit the new step is red: tools/gate rekey-trace exits nonzero with rekey-trace-source failing, and the planner's wiring proof and the adapter's drift check pass.",
+  "repair": "The pin of src/burrow.lu moves to the baseline's digest, its comment keeping the chain. The failure line names the file, the digest found and the digest pinned, so a later change moves the pin in one line.",
+  "rows": "The guard's four rows (rekey-trace-hooks, rekey-trace-source, rekey-trace-gate, rekey-trace-schema) pass at the head. ci/tiers-test.py, ci/local-gate-test.py and ci/fetch-retry-test.py pass, as does the adapter's drift check. The crossing self-test and the forced crossing on both tiers pass, since they load the guard's parser.",
+  "plants": [
+    "P1: a non-trace edit to src/burrow.lu (one comment line changed), the pin left as it is. Predicted red set: rekey-trace-source alone.",
+    "P2: the same kind of edit to src/transport/transport.lu. Predicted red set: rekey-trace-source alone.",
+    "P3: the guard's step removed from ci.yml alone. Predicted red set: ci/local-gate-test.py's original-commands row and the release adapter's drift check; the guard's rows stay green.",
+    "Green control: one added `rekey_trace(...)` line in src/burrow.lu, the pin left as it is. Predicted: rekey-trace-source passes, since trace lines are removed before the digest."
+  ],
+  "prediction": "From the merge on, an edit to src/burrow.lu or src/transport/transport.lu outside trace lines makes the linux job's guard step, and tools/gate rekey-trace, red until the same change moves the pin.",
+  "takes": "Each plant's red set is measured once before its take, and the contract amended if it differs. Then, in the pinned image with --network none, 2 CPUs and 6 GiB, a scratch HOME and TMPDIR and SHELL=/bin/sh: the guard red at the wiring commit; at the head, the guard, the planner's tests, the adapter's drift check, the crossing self-test and the forced crossing on both tiers; each plant once. No retries.",
+  "cost": "One Python step of under a second in the linux job and in tools/gate; a one-line pin move in each change to the two pinned sources.",
+  "unchanged": "burrow's source and behaviour; the guard's hooks, gate and schema rows; every other CI step."
+}
