@@ -60,6 +60,7 @@
 //! `usage`. Each refusal carries, in `line`, the line the pinned `ssh`
 //! prints for it where it prints one.
 
+use account
 use hostkey
 
 /// Everything a run is configured with.
@@ -957,24 +958,75 @@ pub fn apply_config(mut s: Settings, text: str, file: str) {
     }
 }
 
-fn expand(p: str, home: str) -> str {
+// `~` and `~/…` from `home`; `~name` and `~name/…` from that user's
+// passwd line (`account.by_name`); anything else as written. A name with
+// no line refuses before connecting with the pinned ssh's line, and a
+// malformed line for it refuses as `account_malformed`: neither expands
+// to anything else.
+fn expand(mut s: Settings, p: str, home: str, passwd: List[byte]) -> str {
+    if !p.starts_with("~") {
+        return p
+    }
     if p == "~" {
         return home
     }
     if p.starts_with("~/") {
         return home + p[1..p.len]
     }
-    p
+    var slash = p.len
+    var i = 1
+    let b = p.bytes()
+    while i < b.len {
+        if b[i] as int == 47 && slash == p.len {
+            slash = i
+        }
+        i += 1
+    }
+    let name = p[1..slash]
+    var why = ""
+    let a = account.by_name(passwd, name) else |e| {
+        why = "{e}"
+        account.Account { found: false, name: "", home: "" }
+    }
+    if why != "" {
+        refuse_as(
+            mut s,
+            why,
+            "",
+            "/etc/passwd: the line for {name} is malformed or longer than 4096 bytes",
+        )
+        return p
+    }
+    if !a.found {
+        refuse_as(
+            mut s,
+            "tilde_user_unknown",
+            "tilde_expand: No such user {name}\r",
+            "{p}: no passwd line for {name}",
+        )
+        return p
+    }
+    a.home + p[slash..p.len]
 }
 
-/// The defaults for whatever is still unset (`home` is `$HOME`, `user`
-/// the local login name), and `~/` expanded.
-pub fn finish(mut s: Settings, home: str, user: str) {
+/// The defaults for whatever is still unset, and `~` expanded: `home` and
+/// `user` are the account's (`account.local`: the passwd line's, else HOME
+/// and USER or LOGNAME), `passwd` the passwd text for `~name/`. With no
+/// user given and no local name, `account_unknown`: never an empty user.
+pub fn finish(mut s: Settings, home: str, user: str, passwd: List[byte]) {
     if s.hostname == "" {
         s.hostname = s.host
     }
     if s.user == "" {
         s.user = user
+    }
+    if s.user == "" {
+        refuse_as(
+            mut s,
+            "account_unknown",
+            "",
+            "no user name: give one (-l or user@), or set USER (this uid has no line in /etc/passwd)",
+        )
     }
     if s.port == 0 {
         s.port = 22
@@ -988,8 +1040,9 @@ pub fn finish(mut s: Settings, home: str, user: str) {
         if s.identities.len == 0 {
             (mut ids).push(home + "/.ssh/id_ed25519")
         }
-        for p in s.identities {
-            (mut ids).push(expand(p, home))
+        let given = copy s.identities
+        for p in given {
+            (mut ids).push(expand(mut s, p, home, passwd))
         }
     }
     s.identities = ids
@@ -998,8 +1051,9 @@ pub fn finish(mut s: Settings, home: str, user: str) {
         (mut kh).push(home + "/.ssh/known_hosts")
         (mut kh).push(home + "/.ssh/known_hosts2")
     }
-    for p in s.known_hosts {
-        (mut kh).push(expand(p, home))
+    let user_files = copy s.known_hosts
+    for p in user_files {
+        (mut kh).push(expand(mut s, p, home, passwd))
     }
     s.known_hosts = kh
     var gk = List[str]()
@@ -1007,8 +1061,9 @@ pub fn finish(mut s: Settings, home: str, user: str) {
         (mut gk).push("/etc/ssh/ssh_known_hosts")
         (mut gk).push("/etc/ssh/ssh_known_hosts2")
     }
-    for p in s.global_known_hosts {
-        (mut gk).push(expand(p, home))
+    let global_files = copy s.global_known_hosts
+    for p in global_files {
+        (mut gk).push(expand(mut s, p, home, passwd))
     }
     s.global_known_hosts = gk
 }

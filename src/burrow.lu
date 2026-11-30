@@ -36,6 +36,7 @@
 use std.env
 use std.fs
 use std.io
+use account
 use auth
 use channel
 use config
@@ -205,14 +206,6 @@ fn identities(s: config.Settings, explicit: bool) -> Ids {
     ids
 }
 
-fn local_user() -> str {
-    let u = env.get("USER") else ""
-    if u != "" {
-        return u
-    }
-    env.get("LOGNAME") else ""
-}
-
 fn run(s: config.Settings, pty: bool) -> int {
     let ids = identities(s, s.ids_explicit)
     if ids.refused != "" {
@@ -347,7 +340,46 @@ fn main() -> int {
         eprint("burrow_{version.version()}, burrow (wolf)")
         return 0
     }
-    let home = env.get("HOME") else ""
+    // The account: the passwd line for this uid, read once, bounded and
+    // strict (src/account); with no line, HOME and USER or LOGNAME.
+    var home = ""
+    var user = ""
+    var passwd = List[byte]()
+    if s.refusal == "" {
+        var why = ""
+        passwd = account.read("/etc/passwd") else |e| {
+            why = "{e}"
+            List[byte]()
+        }
+        if why != "" {
+            return refusal(why, "/etc/passwd cannot be read whole, or is larger than 4 MiB")
+        }
+        let uid = env.uid() else -1
+        let a = account.local(
+            passwd,
+            uid,
+            env.get("HOME") else "",
+            env.get("USER") else "",
+            env.get("LOGNAME") else "",
+        ) else |e| {
+            why = "{e}"
+            account.Account { found: false, name: "", home: "" }
+        }
+        if why == "account_unknown" {
+            return refusal(
+                why,
+                "uid {uid} has no line in /etc/passwd, and HOME is not an absolute path",
+            )
+        }
+        if why != "" {
+            return refusal(
+                why,
+                "/etc/passwd: the line for uid {uid} is malformed or longer than 4096 bytes",
+            )
+        }
+        home = a.home
+        user = a.name
+    }
     if s.refusal == "" {
         let file = if s.config_file != "" then s.config_file else home + "/.ssh/config"
         if s.config_file.lower() != "none" && fs.exists(file) {
@@ -360,7 +392,7 @@ fn main() -> int {
         }
     }
     if s.refusal == "" {
-        config.finish(mut s, home, local_user())
+        config.finish(mut s, home, user, passwd)
     }
     if s.refusal != "" {
         if s.line != "" {

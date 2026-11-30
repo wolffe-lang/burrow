@@ -39,7 +39,7 @@ fn ready(args: List[str], text: str) -> config.Settings {
         config.apply_config(mut s, text, "~/.ssh/config")
     }
     if s.refusal == "" {
-        config.finish(mut s, "/home/u", "localuser")
+        config.finish(mut s, "/home/u", "localuser", List[byte]())
     }
     s
 }
