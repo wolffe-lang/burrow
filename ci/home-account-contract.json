@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "baseline": "2fe3747af956e63fa4b23840a30cb4ee7e65aafb",
+  "scope": "the home directory and the local user name burrow takes, as the pinned ssh takes them: from the password database entry of the user running it, not from HOME, USER or LOGNAME; read bounded and parsed strictly",
+  "issue": "burrow#71",
+  "sources": {
+    "oracle": "the pinned ssh (OpenSSH_10.0p2, the oracle image) run as a black box beside burrow (run under the name `ssh`, built at this baseline, native sha256 8923410f36f40295bde6b2ef0c3df059a7f360e7cd7e738468689abb08f81164). The runs were in a throwaway container with --network none, against one of the oracle's sshd. Mostly as root, whose password-database home is /root, with HOME a scratch directory; some cases as the image's burrowtest (uid 1001, home /home/burrowtest), and some as uid 54321. For uid 54321 a line was added to the container's /etc/passwd for the case and the file restored byte for byte after. SHELL=/bin/sh, BatchMode=yes, IdentitiesOnly=yes, -F none unless a case reads a config file. sshd's log names the key offered and the user who logged in. `ssh -G`, which connects nowhere, shows the user and the known_hosts paths ssh resolves. Keys were made for the run by the pinned ssh-keygen; the scripts never open a private key file. Nothing is claimed about ssh's source; none was read.",
+    "observations": [
+      "first set (the default identity, known_hosts, the accept-new write, the default config, `~` in -i, -o IdentityFile, a config file's IdentityFile and -o UserKnownHostsFile, `~name/`, HOME unset, another account, a uid with no passwd line, the local user name, -G): script sha256 a35d98b68bd575b08a32fc9b1445af0865a49516dafc165d99c882a1e3bedf69, log sha256 f87bd98b7fd4a82589d280b8919188376102217449d5953f90e135b4bbeffc5a",
+      "second set (`-F ~/cfg`, `-o GlobalKnownHostsFile=~/…`, a config file's `UserKnownHostsFile ~/…`, `~name/` for an unknown name, seven passwd shapes for uid 54321): script sha256 14e6341a28d51a140f21b62bd716e766131effa00b25c3e798d6b3ed4161b734, log sha256 088c3774dbe2e3884767dec2ad6aba81e835a727b3af23c72f39c8d9a241ab16"
+    ],
+    "manual": [
+      "ssh.1 (sha256 a9626bad0a33076acd1549d9bf3d8d2c0034004f5447cea57cf96f13375548ea, extracted by name from the pinned tarball), `-F`: `The default for the per-user configuration file is ~/.ssh/config.`",
+      "ssh_config.5 (sha256 5b196bcd9b4f49f94ee903fede196e02035521fb21f9060a51030d1fd2d4eb34), IdentityFile: the defaults include `~/.ssh/id_ed25519`, and `Arguments to IdentityFile may use the tilde syntax to refer to a user's home directory`. UserKnownHostsFile: `Each filename may use tilde notation to refer to the user's home directory`, default `~/.ssh/known_hosts, ~/.ssh/known_hosts2`. TOKENS: `%d Local user's home directory.`",
+      "The manual says `~` is the user's home directory and never says whether HOME or the password database supplies it: the black box decides."
+    ],
+    "runtime": "wolf-std has `std.env.uid` and a pure passwd parser (`std.os.users`), which skips malformed lines, and no host account lookup. macOS keeps its ordinary accounts in its directory service, where the file cannot see them."
+  },
+  "observed": {
+    "default_files": "ssh reads ~/.ssh/id_ed25519, ~/.ssh/known_hosts and ~/.ssh/known_hosts2, and the default ~/.ssh/config, from the password database's home, and writes the accept-new line to that home's known_hosts. burrow uses HOME for all of these. Each client succeeds where the other fails whenever the two homes differ.",
+    "tilde_in_values": "In -i, -o IdentityFile, a config file's IdentityFile, -o UserKnownHostsFile, a config file's UserKnownHostsFile and -o GlobalKnownHostsFile, ssh expands `~/…` from the password database's home. burrow expands it from HOME.",
+    "dash_F": "ssh does not expand `~` in -F. A quoted `-F ~/cfg` is a missing file for ssh, which prints `Can't open user config file ~/cfg: No such file or directory`, CR LF, exit 255. burrow takes -F as written too. Its silent skip of a missing -F file is a separate issue and not this unit.",
+    "tilde_user": "`~root/k` expands to root's home in ssh. For a name with no passwd line, ssh prints `tilde_expand: No such user NAME` (CR LF) and exits 255 before connecting. That holds in -i, -o UserKnownHostsFile and a config file's IdentityFile. burrow takes `~name/` as written.",
+    "home_unset": "With HOME unset, ssh still finds the account's files and burrow finds none.",
+    "other_account": "As burrowtest with HOME elsewhere, ssh uses /home/burrowtest.",
+    "no_passwd_line": "As uid 54321 with no passwd line, ssh prints `No user exists for uid 54321` (CR LF) and exits 255. burrow logs in with HOME's key.",
+    "local_user": "With no -l, ssh logs in as the passwd name whatever USER and LOGNAME say. burrow logs in as USER, and with USER and LOGNAME unset it sends an empty user name (`@127.0.0.1: Permission denied (publickey).`). As root with no -l, ssh also printed `debug1: permanently_set_uid: 0/0` (CR LF) without -v.",
+    "passwd_shapes": "For uid 54321:\n- Two lines: ssh takes the first.\n- Six fields: ssh takes the line (home from field six).\n- An empty home: ssh takes `/.ssh/known_hosts`.\n- A relative home: ssh takes the paths relative.\n- A 5000-byte comment: ssh takes the line.\n- A non-numeric gid: ssh treats the uid as having no line (`No user exists for uid 54321`).\nssh is lenient where burrow will be strict; the rule says where."
+  },
+  "rule": {
+    "account": "At start-up, before the config file, burrow reads /etc/passwd once. The read is bounded: at most 4 MiB, else the file is refused, never truncated. A missing file has no lines; a file that exists and cannot be read is refused. burrow takes the first line whose third field is its real uid (std.env.uid), as ssh does. Blank lines, `#` comments and `+`/`-` compatibility lines are passed over, as are lines with fewer than three fields or a third field that is not a decimal id, since those cannot be the uid's.",
+    "strict": "The uid's line must be at most 4096 bytes, valid UTF-8, and have exactly seven `:` fields: a non-empty name without spaces or control characters, a decimal gid, and a home that starts with `/` and holds no control characters. A line over 4096 bytes before it refuses too. Any of these failing refuses as `account_malformed`, naming /etc/passwd and the reason, never the line's text. burrow never falls back to HOME then, never truncates a field, and never takes another line. This is stricter than ssh, which takes six fields, an empty or relative home and a long line (observed). Each of those is a stated difference.",
+    "home_uses": "The account's home replaces HOME everywhere burrow uses a home:\n- the default ~/.ssh/config;\n- the default identity ~/.ssh/id_ed25519;\n- the default ~/.ssh/known_hosts and ~/.ssh/known_hosts2, both for reading and for the accept-new write;\n- `~` or `~/…` at the start of -i, -o IdentityFile, -o UserKnownHostsFile and -o GlobalKnownHostsFile, and of the same keywords in a config file.\n-F is taken as written, as ssh takes it.",
+    "tilde_user": "`~name/…` (and `~name` alone) expands to that user's home from the first passwd line with that name, under the same strict rules. A name with no line refuses before connecting with ssh's line `tilde_expand: No such user NAME` (CR LF) and burrow's own `burrow: tilde_user_unknown: …`, exit 255. It never expands to anything else.",
+    "user_uses": "The account's name is the default remote user (no -l, user@ or User). USER and LOGNAME no longer decide it.",
+    "no_line": "When /etc/passwd has no line for the uid (the case of macOS directory-service accounts, which the file cannot see until the standard library gains a host account lookup), burrow keeps today's behaviour. Its home is HOME, which must be set and start with `/`; else it refuses as `account_unknown` before connecting. Its local user name is USER, else LOGNAME. This is a stated difference from ssh, which refuses (`No user exists for uid N`).",
+    "no_name": "When the remote user would come from the local name and there is none (no passwd line, and USER and LOGNAME unset or empty), burrow refuses as `account_unknown` before connecting. It no longer sends an empty user name: that was a defect.",
+    "environment": "When the uid's passwd line exists, no path burrow uses comes from HOME, USER or LOGNAME. A row holds this with a HOME that holds a planted config, identity and known_hosts: none of the three is read.",
+    "debug_line": "ssh's `debug1: permanently_set_uid: 0/0` line, printed without -v, is not mirrored. The rows that meet it set it aside and say so.",
+    "unchanged": "-F none, absolute paths, % tokens (still refused by name), and burrowd's own account code."
+  },
+  "rows": {
+    "environment": "tools/check-session, Linux, the pinned container; SHELL=/bin/sh; -F none unless the shape reads a config file. Both clients run the same arguments. Exit status, stdout and stderr agree byte for byte, with burrow's own `burrow: <name>:` lines set aside, unless a row says otherwise. sshd's log must show the same key offered and the same user for both. The rows create the files they need in /root, /home/burrowtest and /home/first or /home/second, assert those are absent before, and remove them after inside try/finally. A row that adds a line to /etc/passwd restores the file byte for byte in its finally and checks that it did. Keys are made for the run.",
+    "home-from-passwd": "As root, HOME a scratch directory:\n- h1: the default identity in both homes; h2: in HOME only; h3: in the passwd home only.\n- h4: the default known_hosts in HOME only, strict; h5: in the passwd home only.\n- h6: accept-new with no known_hosts, and which file is written.\n- h7: the default config in HOME only; h8: in the passwd home only.\n- h9: `-i ~/k` with a key in both homes.\n- h10: `-o UserKnownHostsFile=~/kh` in HOME only; h11: in the passwd home only.\n- h12: a config file's `IdentityFile ~/k`, a key in both.\n- h13: `-o IdentityFile=~/k`, a key in both.\n- h14: HOME unset, the default identity in the passwd home.\n- h15: `-o GlobalKnownHostsFile=~/gkh` in HOME only; h16: in the passwd home only.\n- h17: a config file's `UserKnownHostsFile ~/kh3` in HOME only; h18: in the passwd home only.",
+    "home-other-account": "i1: as burrowtest, the default identity in HOME and another in /home/burrowtest.",
+    "home-tilde-user": "t1: `-i ~root/k`. t2: `-i ~nosuchuser/k`. t3: `-o UserKnownHostsFile=~nosuchuser/kh`. t4: a config file's `IdentityFile ~nosuchuser/k`.",
+    "user-from-passwd": "As root, no -l. u1: USER=LOGNAME=burrowtest. u2: USER and LOGNAME unset. Exit status, stdout (`id -un`), the logged-in user and stderr agree, with ssh's `debug1: permanently_set_uid` line set aside.",
+    "home-planted-ignored": "As root, HOME holding a planted .ssh/config (the right port, user and a key), .ssh/id_ed25519 (a key the server takes) and .ssh/known_hosts (the server's key). x1: no -F, so the config would decide the port. x2: -F none with the port and user given, so the identity would decide the login. x3: strict, with the planted known_hosts the only one that would match. None of the three is read: each shape agrees with ssh byte for byte, and sshd is never offered the planted key.",
+    "home-no-passwd-line-ssh": "n1: ssh alone, as uid 54321 with no passwd line: `No user exists for uid 54321` (CR LF), exit 255. This pins the pinned ssh's refusal, which burrow does not follow.",
+    "home-no-passwd-line-fallback": "n2: burrow alone, as uid 54321 with no passwd line and HOME holding the default identity: it logs in with HOME's key (the stated difference).",
+    "account-unknown-refused": "burrow alone, as uid 54321 with no passwd line. v1: HOME, USER and LOGNAME unset, no -l. v2: HOME set, USER and LOGNAME unset, no -l. v3: HOME unset, -l given. Each refuses as `account_unknown`, exit 255, and sshd logs no connection.",
+    "account-passwd-strict": "As uid 54321, with a line added to /etc/passwd:\n- p1: two lines for the uid (homes /home/first and /home/second, each with its own default key): both clients offer /home/first's.\n- p2: six fields; p3: an empty home; p4: a relative home; p5: a 5000-byte comment; p6: a non-numeric gid. burrow refuses each as `account_malformed`, exit 255, sshd logging no connection.\n\nThe row also pins ssh: it logs in for p2–p5 and prints `No user exists for uid 54321` for p6.",
+    "units": "src/account_test.lu, new, holds the pure parser over passwd text:\n- the uid's line: found; first of two; passed over when blank, a comment, a compatibility line, short or with a non-decimal uid;\n- refused: six or eight fields, an empty name, a name with a space, a non-decimal gid, an empty or relative home, a control character, a line over 4096 bytes (ours, or one before ours), invalid UTF-8;\n- by name: found, missing, malformed;\n- the 4 MiB cap;\n- the fallback: HOME and USER/LOGNAME used with no line; refused with no usable HOME."
+  },
+  "red_first": "The rows are committed before the repair and seen red on both tiers, with these failing:\n- home-from-passwd: h1–h18, all 18.\n- home-other-account: i1.\n- home-tilde-user: t1–t4.\n- user-from-passwd: u1 and u2.\n- home-planted-ignored: x1–x3.\n- account-unknown-refused: v1–v3.\n- account-passwd-strict: p1–p6.\n\nThese pass: home-no-passwd-line-ssh (n1), which pins ssh, and home-no-passwd-line-fallback (n2), which holds today's behaviour. The unit file comes with the repair.",
+  "repair": "src/account (new: the bounded read and the strict parser), src/refuse (account_malformed, account_unknown, tilde_user_unknown), src/burrow.lu (the account read once at start-up, before the config file), src/config/config.lu (finish and expand take the account's home and the passwd text for `~name/`, and refuse an empty user name). Docs in their own commits: CHANGELOG under `Changed behaviour`, with before and after and the stated differences; README's configuration notes; docs/MAP.md (the module and the three refusals); docs/SOURCES.md (the TOKENS line read).",
+  "plants": [
+    {
+      "change": "the home taken from HOME again (the account still read, for the name and `~name/`)",
+      "red_exactly": "home-from-passwd h1–h18; home-other-account i1; home-planted-ignored x1–x3; account-passwd-strict p1; nothing else"
+    },
+    {
+      "change": "the local user name from USER, else LOGNAME, again",
+      "red_exactly": "user-from-passwd u1, u2; nothing else"
+    },
+    {
+      "change": "`~name/` left as written",
+      "red_exactly": "home-tilde-user t1–t4; nothing else"
+    },
+    {
+      "change": "the accept-new write to HOME's ~/.ssh/known_hosts, reads unchanged",
+      "red_exactly": "home-from-passwd h6; nothing else"
+    },
+    {
+      "change": "the default config file from HOME",
+      "red_exactly": "home-from-passwd h7, h8; home-planted-ignored x1; nothing else"
+    },
+    {
+      "change": "no fallback: a uid with no passwd line refused as account_unknown",
+      "red_exactly": "home-no-passwd-line-fallback n2; account_test (the fallback case); nothing else"
+    },
+    {
+      "change": "an empty user name sent again instead of account_unknown",
+      "red_exactly": "account-unknown-refused v1, v2; nothing else"
+    },
+    {
+      "change": "a lenient line: six fields, and an empty or relative home, taken",
+      "red_exactly": "account-passwd-strict p2, p3, p4; account_test; nothing else"
+    },
+    {
+      "change": "no 4096-byte line cap",
+      "red_exactly": "account-passwd-strict p5; account_test; nothing else"
+    },
+    {
+      "change": "the last line for the uid taken instead of the first",
+      "red_exactly": "account-passwd-strict p1; account_test; nothing else"
+    }
+  ],
+  "prediction": [
+    "1. burrow reads ~/.ssh/config, ~/.ssh/id_ed25519, ~/.ssh/known_hosts and ~/.ssh/known_hosts2 from the password database's home, as the pinned ssh does: h1–h5, h7, h8.",
+    "2. accept-new writes that home's known_hosts: h6.",
+    "3. `~` and `~/…` in -i, -o IdentityFile, -o UserKnownHostsFile, -o GlobalKnownHostsFile and the same config keywords expand from that home: h9–h13, h15–h18. -F stays as written.",
+    "4. `~name/…` expands to that user's home, and an unknown name refuses with ssh's line: t1–t4.",
+    "5. HOME unset changes nothing, and another account uses its own home: h14, i1.",
+    "6. The default remote user is the account's name, whatever USER and LOGNAME say: u1, u2.",
+    "7. A planted HOME is never read when the account has a passwd line: x1–x3.",
+    "8. With no passwd line burrow keeps HOME and USER/LOGNAME, a stated difference from ssh's refusal: n1, n2. With none usable it refuses as account_unknown, never sending an empty user: v1–v3.",
+    "9. The passwd read is bounded (4 MiB) and the uid's line is parsed strictly: two lines take the first, and a malformed or oversized line refuses as account_malformed: p1–p6 and the unit rows.",
+    "10. Cost: one read of /etc/passwd at start-up. Time and memory none measurable."
+  ],
+  "takes": "Foreground, in the pinned image with --network none, 2 CPUs and 6 GiB, scratch HOME and TMPDIR, SHELL=/bin/sh. The rows red first on both tiers; then 5 times per tier green at the exact head; each plant once per tier, its red set read against the exact set above (check-test for the plants in src/account); then the whole check-session and check-transport suites on both tiers and check-test at the exact head. No retries.",
+  "cost": "Time and memory: none expected.",
+  "unchanged": "burrowd and its account code; -F none; tokens; the server-side rows. No pin, oracle, image or workflow change."
+}
