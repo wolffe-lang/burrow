@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sshd_pty_hold — bw06 phase 1, second round: what is left of a pty session's
+"""sshd_pty_hold — the terminal work, phase 1, second round: what is left of a pty session's
 background child after the pinned sshd ends the session.
 
     tools/in-container python3 -I notes/the-terminal/probe/sshd_pty_hold.py

@@ -1,4 +1,4 @@
-# bw07 — a session's program starts with the default signal dispositions
+# A session's program starts with the default signal dispositions
 
 burrow#25: a program in a burrowd session inherits the signals burrowd was started with ignored. A shell
 without job control starts a background command (`burrowd … &`) with SIGINT and SIGQUIT ignored (POSIX, the
@@ -31,7 +31,7 @@ burrow#25's reproducer. The pinned `sshd` is a black box; its answers below are 
     ends the client. `sshd` gives its programs the defaults (predicted).
   - The hosted container runs with no init: the row counts only the live processes each turn started, and
     reaps what it ends where it is their parent, as `session-tty-gone` does.
-- **The plant** (`bw07-plant-pipe`): the child paths reset SIGPIPE alone, as before; the row red by name.
+- **The plant** (its own branch): the child paths reset SIGPIPE alone, as before; the row red by name.
 - **Unchanged:** every other row; burrowd's own dispositions.
 
 ## Evidence

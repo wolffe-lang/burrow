@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""sshd_pty — bw06 phase 1: what the pinned sshd does with a terminal, black box.
+"""sshd_pty — the terminal work, phase 1: what the pinned sshd does with a terminal, black box.
 
     tools/in-container python3 -I notes/the-terminal/probe/sshd_pty.py
 
@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import oraclelib  # noqa: E402
 import serverlib  # noqa: E402
 
-WORK = ROOT / "target" / "bw06-probe"
+WORK = ROOT / "target" / "terminal-probe"
 BASE = ["PermitTTY yes", "PrintMotd no", "PrintLastLog no"]
 
 
@@ -142,7 +142,7 @@ def pts_names():
 
 
 def main():
-    print(f"bw06 probe: {subprocess.run([serverlib.SSH, '-V'], capture_output=True, text=True).stderr.strip()}; "
+    print(f"terminal probe: {subprocess.run([serverlib.SSH, '-V'], capture_output=True, text=True).stderr.strip()}; "
           f"{os.uname().sysname} {os.uname().release}")
     script = 'tty; echo "TERM=${TERM-unset}"; echo "SSH_TTY=${SSH_TTY-unset}"; stty size; echo out; echo err >&2; exit 3'
     with Rig() as rig:

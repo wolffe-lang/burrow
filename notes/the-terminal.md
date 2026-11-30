@@ -1,4 +1,4 @@
-# bw06 — a terminal for burrowd's sessions
+# A terminal for burrowd's sessions
 
 burrowd serves a command or the login shell, each without a terminal: a `pty-req` is refused by name
 (`pty_refused`), and a shell after it says so on stderr. An interactive session (`ssh host` with line
@@ -16,8 +16,8 @@ RFC 8160 (IUTF8), POSIX's terminal interface (General Terminal Interface; `setsi
 `posix_openpt`, `grantpt`, `unlockpt`, `ptsname`), `sshd(8)` (LOGIN PROCESS; AUTHORIZED_KEYS FILE FORMAT:
 `no-pty`, `pty`, `restrict`), `sshd_config(5)` (`PermitTTY`, `PrintMotd`, `PrintLastLog`), `ssh(1)` (`-t`,
 `-tt`), wolf-std at burrow's pin (`2411d868`), wolf 0.2.37's spec (`11-os.md`, `04-abi.md`), wolf-lang's
-open change for a new session (wolf-lang#1089, branch `s290`: its spec and its probe records), and PAX's
-pseudo-terminal branch (`px111`: its note). Every behaviour of the pinned `ssh` and `sshd` below is a
+open change for a new session (wolf-lang#1089: its spec and its probe records), and PAX's
+pseudo-terminal branch (its note). Every behaviour of the pinned `ssh` and `sshd` below is a
 prediction until the Evidence section scores it.
 
 ### 1. What an interactive session needs
@@ -34,8 +34,8 @@ prediction until the Evidence section scores it.
    control flags, the speeds. A mode the host lacks is skipped, as §8 allows.
 4. **`shell` or `exec` (§6.5) on the pty.** The child burrowd forks becomes the leader of a new session
    (`setsid`), with no controlling terminal; it opens the slave by name, which makes the slave its
-   controlling terminal (POSIX leaves the open's effect to the host; s290 measured it on linux and macOS,
-   px111 serves it on PAX), and its process group the terminal's foreground group. The slave becomes its
+   controlling terminal (POSIX leaves the open's effect to the host; wolf-lang#1089 measured it on linux and macOS,
+   PAX's pty branch serves it there), and its process group the terminal's foreground group. The slave becomes its
    stdin, stdout and stderr; the master and every other descriptor are closed; TERM (and `SSH_TTY`, if
    `sshd` sets it) join the environment; the login shell (`-sh`) or `sh -c COMMAND` runs as today.
 5. **The foreground group.** Nothing more for burrowd: the session leader's group holds the foreground, and
@@ -64,32 +64,32 @@ prediction until the Evidence section scores it.
 
 ### 2. What the toolchain at burrow's pin can do
 
-wolf 0.2.37 with wolf-std `2411d868`, per step. "s290" is wolf-lang#1089, open on a 0.2.38 base and in no
-release; "px111" is PAX's unmerged pty branch, read from its note, not measured here. The cells marked
+wolf 0.2.37 with wolf-std `2411d868`, per step. wolf-lang#1089 is open on a 0.2.38 base and in no
+release; PAX's pty work is an unmerged branch, read from its note, not measured here. The cells marked
 *probe* are what phase 1's probe measures (Evidence).
 
 | step | what it needs | at the pin | linux | macOS | PAX |
 |---|---|---|---|---|---|
 | 1 parse `pty-req`, `window-change`, §8 | burrow's `wire` | yes | yes | yes | yes |
-| 2 a master and its slave's name | `posix_openpt`, `grantpt`, `unlockpt`, `ptsname` | **missing**: no builtin; `fs.open_mode("/dev/ptmx", 3)` opens a master, but its slave stays locked and std has no way to unlock or name it (*probe*) | — | — | served by px111 (`/dev/ptmx`, `TIOCGPTN`, `TIOCSPTLCK`) |
-| 3a the size | `TIOCSWINSZ` | **missing**: `term.size` reads only | — | — | served (px111) |
-| 3b eight modes and VMIN/VTIME | `tcsetattr` | `term.set_mode`: ICANON, ECHO, ISIG, IXON, IEXTEN, ICRNL (inverted), OPOST (inverted), ISTRIP | yes | yes | termios served (px111) |
+| 2 a master and its slave's name | `posix_openpt`, `grantpt`, `unlockpt`, `ptsname` | **missing**: no builtin; `fs.open_mode("/dev/ptmx", 3)` opens a master, but its slave stays locked and std has no way to unlock or name it (*probe*) | — | — | served by PAX's pty branch (`/dev/ptmx`, `TIOCGPTN`, `TIOCSPTLCK`) |
+| 3a the size | `TIOCSWINSZ` | **missing**: `term.size` reads only | — | — | served (PAX's pty branch) |
+| 3b eight modes and VMIN/VTIME | `tcsetattr` | `term.set_mode`: ICANON, ECHO, ISIG, IXON, IEXTEN, ICRNL (inverted), OPOST (inverted), ISTRIP | yes | yes | termios served (PAX's pty branch) |
 | 3c the special characters | `c_cc` | **missing**: `term.chars` reads only | — | — | — |
 | 3d the other §8 flags (ECHOE, ECHOK, ECHOCTL, ECHOKE, ECHONL, NOFLSH, TOSTOP, PENDIN, ONLCR, OCRNL, ONOCR, ONLRET, INLCR, IGNCR, IXANY, IXOFF, IMAXBEL, IUTF8, IGNPAR, PARMRK, INPCK, CS7, CS8, PARENB, PARODD) and the speeds | `tcsetattr` | **missing** | — | — | — |
-| 4a a session of its own | `setsid` | **missing at the pin**; s290's `os_setsid` (wolf-std's `process.lead_session` on its branch) | s290 measured | s290 measured | s290's PAX leg |
-| 4b the slave as controlling terminal | an open without `O_NOCTTY` by a session leader | the runtime's opens pass no `O_NOCTTY` (s290's spec); `fs.open_mode(name, 3)` | s290 measured | s290 measured | px111 |
+| 4a a session of its own | `setsid` | **missing at the pin**; wolf-lang#1089's `os_setsid` (wolf-std's `process.lead_session` on its branch) | wolf-lang#1089 measured | wolf-lang#1089 measured | wolf-lang#1089's PAX leg |
+| 4b the slave as controlling terminal | an open without `O_NOCTTY` by a session leader | the runtime's opens pass no `O_NOCTTY` (wolf-lang#1089's spec); `fs.open_mode(name, 3)` | wolf-lang#1089 measured | wolf-lang#1089 measured | PAX's pty branch |
 | 4c the slave as stdin, stdout, stderr | `os_exec`'s descriptor map | yes (`process.set_stdin` …) | yes | yes | yes |
 | 5 the foreground group | the open in 4b | follows from 4a and 4b | | | |
-| 6 relay | read, write, wait on the master | `fs.read_chunk`, `fs.write_some`, `fs.set_nonblock`, `signal.wait_fds` on any descriptor | *probe* | *probe* | px111 polls a master |
-| 7 SIGWINCH | the host, on 3a | follows from 3a | | | px111 |
-| 10 the end | reap, drain, close | `process.poll_core`, `fs.close` | *probe* (what the master reads after the slave's last close) | *probe* | px111: the rest, then `EIO` |
+| 6 relay | read, write, wait on the master | `fs.read_chunk`, `fs.write_some`, `fs.set_nonblock`, `signal.wait_fds` on any descriptor | *probe* | *probe* | PAX's pty branch polls a master |
+| 7 SIGWINCH | the host, on 3a | follows from 3a | | | PAX's pty branch |
+| 10 the end | reap, drain, close | `process.poll_core`, `fs.close` | *probe* (what the master reads after the slave's last close) | *probe* | PAX's pty branch: the rest, then `EIO` |
 | 11 `PermitTTY`, key options | burrow's `sconfig`, `akeys` | yes | | | |
 
 **Missing, exactly:** (a) a pty open that grants, unlocks and names the slave; (b) a window-size set; (c) a
 special-character set and the flags `term.set_mode` does not reach (or one call taking §8's whole vocabulary);
-(d) `os_setsid`, which s290 adds but no release carries; and wolf-std functions over all four at a released
+(d) `os_setsid`, which wolf-lang#1089 adds but no release carries; and wolf-std functions over all four at a released
 pin. None of (a) to (c) is written anywhere yet: they need a wolf-lang change of their own, released with
-s290 so burrow moves its pin once.
+wolf-lang#1089 so burrow moves its pin once.
 
 **A route that needs no release, measured, not recommended:** wolf 0.2.37 calls C through `extern "c" fn`
 under the `ffi` capability (`[abi.c.import]`). burrow could call the C library's `posix_openpt`, `grantpt`,
@@ -104,7 +104,7 @@ Nothing interactive. Without (a) there is no pty at all. With a pty and no new s
 the program would hold a terminal that is not its controlling terminal: `tty` and line editing work, but
 Ctrl-C and Ctrl-Z reach no one (the pty has no session, so no foreground group), a shell has no job control
 (`tcsetpgrp` fails), `/dev/tty` is still burrowd's own terminal (on PAX the console, where `sudo` asks and
-the px112 stop began), no SIGWINCH arrives, and the end hangs nothing up. That is not an interactive session
+the process-group stop began), no SIGWINCH arrives, and the end hangs nothing up. That is not an interactive session
 and it is not offered.
 
 What can be built now, on this branch, and merged only with the code that uses it: the protocol half (§1
@@ -117,11 +117,11 @@ plumbed), with unit rows that run on the checked machine, native and lupin; and 
   and `PermitTTY` allow a pty.
 - **holder (the user):** on `pty-req`, opens the pty, sets the size and modes, keeps TERM; answers SUCCESS,
   or FAILURE with a refusal by name. On `window-change`, sets the master's size.
-- **the program (a fork of the holder):** `process.lead_session` (s290) in place of `process.lead_group`, for
+- **the program (a fork of the holder):** `process.lead_session` (wolf-lang#1089) in place of `process.lead_group`, for
   every program, with a pty or without; with a pty, then the slave opened by name (its controlling
   terminal), the slave on 0, 1 and 2, the master and the extra slave descriptor closed, TERM in the
   environment; then the exec, as today. Without a pty the program has no controlling terminal at all
-  (`/dev/tty` fails, ENXIO), the session of its own px112's note left for this toolchain call, and the
+  (`/dev/tty` fails, ENXIO), the session of its own that the process-group note left for this toolchain call, and the
   `session-own-session` row it took out comes back.
 - **The holder relays the master** and ends the session as in §1 step 10. It is never in the program's
   session, so no stop, Ctrl-C or hangup on the pty reaches it or burrowd.
@@ -155,7 +155,7 @@ both given `PermitTTY yes` (the existing rows keep `PermitTTY no` on both: burro
   two get `PTY allocation request failed on channel 0` and no pty, the third a pty. Green at the rows tip for
   the first two (burrowd refuses every pty), red for the third.
 - `session-tty-refused`: `PermitTTY no` on both servers refuses alike (today's `session-pty-refused`).
-- `session-own-session` (back from px112): a command's session is its own, `/dev/tty` fails.
+- `session-own-session` (back from the process-group change): a command's session is its own, `/dev/tty` fails.
 
 In `tools/check-server-hostile` (a scripted client, burrowd only): `pty-req` with a truncated mode list, an
 opcode from 160 followed by junk, zero and over-65535 dimensions, a TERM with control bytes or of 4 KiB;
@@ -170,26 +170,26 @@ development-only plant: `lead_group` in place of `lead_session`, which turns `se
 
 ### 6. PAX
 
-- **From px111, as it stands (its note):** `/dev/ptmx` and devpts with linux's defaults, `TIOCGPTN`,
+- **From PAX's pty branch, as it stands (its note):** `/dev/ptmx` and devpts with linux's defaults, `TIOCGPTN`,
   `TIOCSPTLCK`, `TIOCGPTPEER`, termios on either end, `TIOCSWINSZ` with SIGWINCH, `setsid`, `TIOCSCTTY`, an
   open without `O_NOCTTY` taking a free terminal, the background rules, the keys' signals, the hangup at the
   master's last close, the slave's name gone with its master. That is everything burrowd's chain asks of a
   kernel. burrowd on PAX is the static linux binary, so the C library it links (Ubuntu 24.04's `libc.a`)
-  makes the calls; the wolf change for (a) to (c) needs a PAX leg on px111's kernel, as s290 had on trunk's.
+  makes the calls; the wolf change for (a) to (c) needs a PAX leg on the pty branch's kernel, as wolf-lang#1089 had on trunk's.
 - **What PAX does not need:** `chown` or `chmod` of `/dev/pts/N` (burrowd opens the pty as the user); a tty
   group (`mesg` and `write` are not asked for).
-- **From a later pax lane, once px111 and this work are merged and a wolf release carries the calls:** the
+- **From a later pax lane, once PAX's pty branch and this work are merged and a wolf release carries the calls:** the
   burrow pin moved to that merge; burrowd's suite grown by the rows' shapes driven from the host through
   QEMU: `tty` names `/dev/pts/0`, `stty size` follows a resize, Ctrl-C ends a foreground `sleep`, pelt's line
   editor and yew read their size and keys, the session's end leaves `/proc/sys/kernel/pty/nr` at 0, and a
   bare `sudo` over `ssh -t` asks on the pty, not the console, while over `ssh -T` it finds no terminal and
-  says so instead of stopping on the console. Then the metal check px111's note lists.
+  says so instead of stopping on the console. Then the metal check the pty branch's note lists.
 
 ### 7. Choices to recommend
 
 1. **Where the pty calls come from.** (A) A wolf-lang change: builtins for (a) to (c), wolf-std functions over
-   them, released with s290; burrow moves its pin and stays on wolf-std alone. (B) burrow declares `ffi` and
-   calls the C library now (measured to work, Part F). (C) `ffi` for the pty open and size only, s290 for the
+   them, released with wolf-lang#1089; burrow moves its pin and stays on wolf-std alone. (B) burrow declares `ffi` and
+   calls the C library now (measured to work, Part F). (C) `ffi` for the pty open and size only, wolf-lang#1089 for the
    session. (D) Helper programs (`script`, `stty`, `setsid -c`): none on PAX, no window change. Recommended:
    (A).
 2. **Before the release.** (A) Develop the protocol half and the rows on this branch; merge nothing until the
@@ -441,16 +441,16 @@ rows tip `a596082` (build, every unit test, the terminal rows and their neighbou
 
 ## Phase 2b: the pty half on wolf-std's calls
 
-wolf 0.2.39 and lupin 0.1.61 are released, and wolf-std's sc81 (wolf-std#143, head `5263a1fc`, not yet
+wolf 0.2.39 and lupin 0.1.61 are released, and wolf-std#143 (head `5263a1fc`, not yet
 merged) carries the calls this branch waited for: `process.lead_session`, `term.open_pty`, `term.pty_name`,
 `term.set_size`, `term.set_attr` (RFC 4254 §8's opcodes as its vocabulary) and `term.open_controlling`. The
-branch is rebased onto trunk `16858a5` (px116's `SetEnv`; the commits before the rebase are kept on
-`bw06-before-rebase`), and its environment follows px116's order with TERM and `SSH_TTY` among the
+branch is rebased onto trunk `16858a5` (the `SetEnv` change; the commits before the rebase are kept on
+a before-rebase branch), and its environment follows `SetEnv`'s order with TERM and `SSH_TTY` among the
 defaults.
 
 ### What changes
 
-- **The pin:** wolf 0.2.39, lupin 0.1.61, wolf-std `5263a1fc` (`a787eac`); it moves to sc81's merge when
+- **The pin:** wolf 0.2.39, lupin 0.1.61, wolf-std `5263a1fc` (`a787eac`); it moves to wolf-std#143's merge when
   that lands.
 - **`src/ptyhost`** binds to those calls (`79947b8`): the holder opens the pty, names its slave, sets the
   size and each of the client's modes on the master (one the host lacks, or a value outside its op's range,
@@ -501,7 +501,7 @@ plant `97babf8` (`9b5b80e4…`); their steps and rows are `notes/the-terminal/ev
   `session-tty-command`, `-interrupt` and `-shell` (status 1: a child that leads no session cannot take
   the pty as its controlling terminal, so it exits before its program).
 - **Not taken here:** the macOS rows (`local-tty` on the Air, which did not answer today) and PAX
-  (burrowd's pty under QEMU on px111's kernel, now merged, is the pax lane's follow-on).
+  (burrowd's pty under QEMU on the pty branch's kernel, now merged, is the pax lane's follow-on).
 
 ### The hosted run's one red row, and the row's fix
 

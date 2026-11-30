@@ -1,4 +1,4 @@
-# px112 — burrowd: password authentication against /etc/shadow (for B6)
+# burrowd: password authentication against /etc/shadow (for B6)
 
 burrowd (B5) is key-only. Putting it on PAX (B6) needs a way in before any
 key is there: an account's password, checked against `/etc/shadow` with
@@ -19,22 +19,22 @@ PROCESS), `sshd_config(5)` (`PasswordAuthentication`,
 `openssh-10.0p2.tar.gz` by the digests in [SOURCES](../docs/SOURCES.md);
 shadow(5) from Ubuntu 24.04's `passwd` package (4.13+dfsg1-4ubuntu3.2,
 the page's sha256 `52c0c09aed98bdb56af7ea2a8497f9e1ffe90e2f0a920f8484cd887c381afdbc`);
-crypt(5)'s `$7$` as wolf-std's sc80 reads it; and from wolf-std
+crypt(5)'s `$7$` as wolf-std's crypt change reads it; and from wolf-std
 at `2411d868` (`std.x.crypto.passwd`, `std.x.crypto.scrypt`). Every
 behaviour of the pinned `ssh` and `sshd` below is a prediction; the
 evidence section scores each.
 
 ### What changes
 
-- **The std pin** (R-px112-1): `std.x.crypto.passwd` is not in the std
+- **The std pin** (the std decision, below): `std.x.crypto.passwd` is not in the std
   burrow pins (`5b3a5994`, the wolf 0.2.37 archive's) nor in any wolf
   release's bundled std (0.2.38 bundles `d4a4d4ca`, before it). burrow's
-  `[std] rev` moves to `2411d868` (sc80's merge, wolf-std's trunk), wolf
+  `[std] rev` moves to `2411d868` (the crypt change's merge, wolf-std's trunk), wolf
   0.2.37 and lupin 0.1.59 unchanged. `tools/fetch-toolchain` already stages
   the std at its pin, never the bundled one, so the change is the pin's one
   line, and every existing row is predicted to hold across it.
 - **`PasswordAuthentication`** becomes a keyword with two values. Its
-  default stays `no` (R-px112-2): burrowd stays key-only unless a
+  default stays `no` (the default decision, below): burrowd stays key-only unless a
   configuration says otherwise. `PermitEmptyPasswords no`,
   `KbdInteractiveAuthentication no` and `UsePAM no` keep their one value.
   `yes` needs burrowd run as root (only root reads `/etc/shadow`): run as
@@ -48,9 +48,9 @@ evidence section scores each.
   check; `TRUE` with an old and a new password is a change request, which
   burrowd refuses (FAILURE, no partial success, a counted try,
   `auth_password_change_refused`): burrowd changes no password and never
-  sends SSH_MSG_USERAUTH_PASSWD_CHANGEREQ (R-px112-5). A password longer
+  sends SSH_MSG_USERAUTH_PASSWD_CHANGEREQ (changing passwords, below). A password longer
   than 1024 bytes is a FAILURE before any hash (`auth_password_too_long`).
-- **Where it is checked** (R-px112-4): the worker, unprivileged, parses the
+- **Where it is checked** (where and how often the hash runs, below): the worker, unprivileged, parses the
   request and sends the user and the password to the monitor on a new
   frame, `password`. The monitor alone reads `/etc/passwd` and
   `/etc/shadow` and decides. The hash itself runs in a child the monitor
@@ -71,7 +71,7 @@ evidence section scores each.
   check of a fixed `$7$` string at the shipped cost (taking the token, as a
   real check does), so the time to a FAILURE does not say which accounts
   exist or which have a password burrowd can check.
-- **The account's state** (R-px112-3), read by the monitor from the user's
+- **The account's state** (locked accounts, below), read by the monitor from the user's
   `/etc/shadow` line, for every method, as `sshd(8)` describes it ("An
   account is not accessible if it is locked ... a leading `!` on most
   Linuxes"): a password field starting `!` refuses publickey and password
@@ -99,10 +99,10 @@ evidence section scores each.
   `MaxAuthTries 6`, and the sixth is `auth_tries_exceeded` (DISCONNECT 2,
   `Too many authentication failures`); `LoginGraceTime 120` holds while a
   client takes its time typing.
-- **Root** stays refused always (R-bw04-3): a right password for root is a
+- **Root** stays refused always (root over the network, notes/the-server.md): a right password for root is a
   FAILURE (`auth_root_refused`), after the equal-work check.
 - **The log line:** a password login writes `key password` where a key
-  login writes its fingerprint (R-px112-6), so the line keeps its shape.
+  login writes its fingerprint (the log-line decision, below), so the line keeps its shape.
   The password is never logged, nor its length, nor the shadow field; a
   failed password is `outcome auth_password_bad`.
 
@@ -181,42 +181,42 @@ code.
 
 | measure | predicted |
 |---|---|
-| a password login to the first byte, burrowd / `sshd`, release, the shipped cost | 1.0x to 1.5x: both spend the hash (about 0.45 s on the build host's cores, sc80's own witness), burrowd one fork more |
+| a password login to the first byte, burrowd / `sshd`, release, the shipped cost | 1.0x to 1.5x: both spend the hash (about 0.45 s on the build host's cores, the crypt change's own witness), burrowd one fork more |
 | a wrong password's FAILURE, unknown user / known user, burrowd | 0.8x to 1.25x (the equal-work check) |
 | twenty simultaneous wrong passwords, the last FAILURE | about 20 hash times, never more than one checker at once |
 
 ### Rulings to recommend
 
-- **R-px112-1, the std.** (A) burrow's std pin to wolf-std `2411d868`,
+- **The std.** (A) burrow's std pin to wolf-std `2411d868`,
   the toolchain otherwise unchanged; (B) copy wolf-std's two modules into
   burrow; (C) wait for a wolf release that bundles them. Recommended: (A).
   The footprint is `cross-cutting` (a pin).
-- **R-px112-2, the default.** (A) `PasswordAuthentication no` stays
+- **The default.** (A) `PasswordAuthentication no` stays
   burrowd's default, and PAX's shipped configuration says `yes`; (B)
   `yes`, as `sshd`. Recommended: (A): B5's posture (no password crosses
   the network unless a configuration asks) stands everywhere a line does
   not say otherwise.
-- **R-px112-3, locked accounts.** (A) `sshd(8)`'s rule: a leading `!` or a
+- **Locked accounts.** (A) `sshd(8)`'s rule: a leading `!` or a
   past expiry refuses every method, a key included, by name; (B) the lock
   refuses passwords only. Recommended: (A), held to the pinned `sshd`. On
   PAX an account whose password is locked (`passwd -l`, or an install's
   `n` at the password question) cannot log in with a key either until
   `passwd` gives it one; PAX's note says so.
-- **R-px112-4, where and how often the hash runs.** (A) a checker child
+- **Where and how often the hash runs.** (A) a checker child
   per password, one at a time across the server, capped at PAX's shipped
   cost, with equal work for every refusal; (B) in the monitor, as many at
   once as connections. Recommended: (A).
-- **R-px112-5, changing passwords.** (A) refused: a change request is a
+- **Changing passwords.** (A) refused: a change request is a
   FAILURE and an expired password a refusal by name, the console's
   `passwd` the only way to change one; (B) SSH_MSG_USERAUTH_PASSWD_CHANGEREQ
   and a change written to `/etc/shadow`. Recommended: (A).
-- **R-px112-6, the log line.** (A) `key password` in the key field; (B) a
+- **The log line.** (A) `key password` in the key field; (B) a
   new `method` field on every line. Recommended: (A): the line's shape and
   every consumer of it are unchanged.
 
-**Answered at the prediction (2026-11-09):** R-px112-1 to R-px112-6, all
-as recommended. R-px112-1 makes this change `cross-cutting` (the std pin).
-R-px112-3: on PAX, an account an install left locked (`!`) cannot log in
+**Answered at the prediction (2026-11-09):** all six, all
+as recommended. The std decision makes this change `cross-cutting` (the std pin).
+Locked accounts: on PAX, an account an install left locked (`!`) cannot log in
 with a key until it has a password; PAX's own note and PR say so.
 
 ## Evidence: the prediction's hits and misses

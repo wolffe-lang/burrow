@@ -1,6 +1,6 @@
 //! member: false
 //!
-//! bw06 phase 1's linux-only probe: the window size through the C library's
+//! The terminal work's phase 1 linux-only probe: the window size through the C library's
 //! ioctl(2) (`TIOCSWINSZ`), which wolf 0.2.37 can declare on linux x86-64
 //! but refuses on aarch64-apple-darwin (E0826, a variadic prototype). The
 //! size set on the master before the child starts; the child, in a session

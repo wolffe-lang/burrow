@@ -1,8 +1,8 @@
-# px112 — burrowd: a shell with no pty (for the next PAX stick)
+# burrowd: a shell with no pty (for the next PAX stick)
 
 burrowd serves commands only (B5): a `shell` request is refused by name (`shell_refused`), and so is a
 `pty-req` (`pty_refused`). On PAX that means no interactive form at all: `ssh host`, `ssh -t host` and
-`ssh -T host` all end with status 255 (pax's tests/mpx5-burrowd, row B12). This change serves the `shell`
+`ssh -T host` all end with status 255 (PAX's `tests/mpx5-burrowd`, row B12). This change serves the `shell`
 request without a pty, as `sshd` does for `ssh -T`: the account's login shell, its standard input, output
 and error the channel's. A `pty-req` stays refused by name until PAX has ptys, and when a shell starts
 after a refused pty, burrowd says so in plain words on the session's standard error.
@@ -77,8 +77,8 @@ Red at the rows tip (burrowd refuses every shell), committed before the code:
 2. **No pty.** The shell has no line editing, no job control and no prompt it can draw on a terminal it does
    not have; ^C at the client is a byte on the shell's standard input, not a signal, so a stuck command ends
    only with the session (`~.` at the client). What pelt prints when it reads a pipe (a prompt or none) is
-   PAX's to measure (its tests/mpx5-burrowd).
-3. **It amends B5's rule** ("commands only") ahead of B7. ptys (px111, then B7) build on it: a `pty-req`
+   PAX's to measure (its `tests/mpx5-burrowd`).
+3. **It amends B5's rule** ("commands only") ahead of B7. ptys (PAX's pty branch, then B7) build on it: a `pty-req`
    granted then makes the same shell interactive.
 
 ### Choices to recommend

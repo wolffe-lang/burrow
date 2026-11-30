@@ -1,4 +1,4 @@
-# bw04 — the server, for commands (B5)
+# The server, for commands (B5)
 
 ## Prediction
 
@@ -35,7 +35,7 @@ Measured by reading wolf-std at `5b3a599`, not yet by running it:
 - **No peer address.** `std.net` has no `peer_address`, at the pin or on
   wolf-std's trunk today: the local port is the only address a socket
   reports. `SSH_CONNECTION` and the log line both need the client's
-  address and port (R-bw04-7).
+  address and port (the client's address, below).
 - **No way to hand an accepted socket across `exec`.** `start_with` and
   `adopt_listener` carry listeners only, and a connected stream cannot be
   adopted as a `net.Socket`. So every process that touches the connection
@@ -43,7 +43,7 @@ Measured by reading wolf-std at `5b3a599`, not yet by running it:
   image, and what a process holds in memory when it forks is what its
   child holds (the process model below is shaped by this).
 
-### The process model (R-bw04-2's recommendation, A)
+### The process model (pre-authentication isolation, recommendation A)
 
 ```text
 burrowd (root, the listener)            never reads the host key's private half
@@ -122,7 +122,7 @@ burrowd (root, the listener)            never reads the host key's private half
    `publickey` (`PROTOCOL` §3.1: "when advertised").
 5. **Service:** `ssh-userauth` is accepted; any other is `service_refused`
    (DISCONNECT 7). A client KEXINIT before authentication is answered
-   UNIMPLEMENTED, as the pinned `sshd` answers it (bw01's finding); one
+   UNIMPLEMENTED, as the pinned `sshd` answers it (the transport work's finding); one
    after authentication starts a re-exchange.
 6. **Authentication** (RFC 4252), the methods list always exactly
    `publickey`:
@@ -145,11 +145,11 @@ burrowd (root, the listener)            never reads the host key's private half
      session opens); `tcpip-forward`, `streamlocal-forward@openssh.com` and
      any other refused (REQUEST_FAILURE when a reply is wanted).
    - CHANNEL_OPEN: one `session` channel, confirmed with window 0 and
-     maximum packet 32768, as the pinned `sshd` confirms (bw02's finding);
+     maximum packet 32768, as the pinned `sshd` confirms (the auth-and-channels work's finding);
      every other type (`direct-tcpip`, `direct-streamlocal@openssh.com`,
      `x11`, `auth-agent@openssh.com`, …) and a second session are
      OPEN_FAILURE 1 (administratively prohibited).
-   - CHANNEL_REQUEST on it: `env` (only R-bw04-4's names; others ignored
+   - CHANNEL_REQUEST on it: `env` (only the accepted `env` names, below; others ignored
      and logged); `exec` (once: the command started, SUCCESS, then
      WINDOW_ADJUST of 2 MiB); `pty-req`, `shell`, `subsystem`, `x11-req`,
      `auth-agent-req@openssh.com`, `signal`, `break` and any other: FAILURE
@@ -170,7 +170,7 @@ burrowd (root, the listener)            never reads the host key's private half
 | shared, extended | `kex` (the server's proposal; negotiation over (client, server) whichever side calls it, each side's strict and ext-info indicators read; KEX_ECDH_INIT parsed and REPLY built; EXT_INFO built), `hostkey` (the signature blob on H), `version` (burrowd's identification; the client's line, with no lines before it), `auth` (`signed_data` is role-neutral already; the request is parsed server-side in a new module), `refuse` (the server's names, in a block of their own) |
 | shared engine, with a role | `transport`: the connection's buffers, packets, pending queue, `next`/`send`/`write`/`try_next`, IGNORE/DEBUG/PING/DISCONNECT and the rekey bounds are role-neutral; `dial`, `start`, the client's `exchange`, `check_known_hosts`, `service` and reading the server's EXT_INFO stay the client's. The server's role adds its own constructor from an accepted socket, `start` and exchange (with the monitor as its signer), sending EXT_INFO, answering SERVICE_REQUEST, and UNIMPLEMENTED for a pre-authentication KEXINIT; a re-exchange inside `next` runs the exchange of the connection's role. The role is a field of `Conn`, set by its constructor, so `Options` and the client's call sites do not change. |
 | client-only, untouched | `config`, `channel`, `session`, `auth.login`, `sha1`, `src/burrow.lu`, `src/keygen.lu` |
-| server-only, new | `src/burrowd.lu` (the program: listener, monitor, worker, holder, session), `sconfig` (the command line and `burrowd_config`), `akeys` (`authorized_keys` and StrictModes), `account` (passwd, group), `monitor` (its requests and answers, both ends), `sauth` (authentication's state machine, no I/O), `schannel` (the session channel's state machine, no I/O), `ssession` (the command, its pipes, the waits), `slog` (the log line), `peer` (the client's address, R-bw04-7) |
+| server-only, new | `src/burrowd.lu` (the program: listener, monitor, worker, holder, session), `sconfig` (the command line and `burrowd_config`), `akeys` (`authorized_keys` and StrictModes), `account` (passwd, group), `monitor` (its requests and answers, both ends), `sauth` (authentication's state machine, no I/O), `schannel` (the session channel's state machine, no I/O), `ssession` (the command, its pipes, the waits), `slog` (the log line), `peer` (the client's address, below) |
 
 Files shared with the client lane working beside this one, and how: in
 `src/transport/transport.lu`, new `Conn` fields at the end of the struct
@@ -179,12 +179,12 @@ arrives (the client lane edits `Options` and `check_known_hosts` only);
 `src/refuse/refuse.lu`, a block of new names after the client's; `src/kex`,
 `src/hostkey`, `src/version` (the client lane does not touch them);
 `tools/build` and `tools/gate` (new programs and steps);
-`.github/workflows/ci.yml` and `ci/local-gate-baseline.json` (R-bw04-8);
+`.github/workflows/ci.yml` and `ci/local-gate-baseline.json` (the CI decision, below);
 and `README.md`, `docs/MAP.md`, `docs/SOURCES.md`, `CHANGELOG.md`, each in a
 section of its own. `tools/fakeserver.py`, `config`, `channel` and
 `session` are not touched.
 
-### The command line and the configuration (R-bw04-1's recommendation, A)
+### The command line and the configuration (the name and the binary, recommendation A)
 
 `burrowd [-DeqTtV] [-E log_file] [-f config_file] [-g login_grace_time]
 [-h host_key_file] [-o option] [-p port]`, each as `sshd(8)` has it: `-D`
@@ -215,7 +215,7 @@ lacks is `config_unsupported` too; one it does not list is
 Each is one log line's `outcome`. Where the pinned `sshd` sends a
 DISCONNECT for the same condition, burrowd sends the same reason code and
 the same text, so the pinned `ssh` prints the same bytes, and the name is
-in the log alone (R-bw04-5); where `sshd` has no such condition, the text is
+in the log alone (the refusal's text, below); where `sshd` has no such condition, the text is
 `burrowd: <name>: <detail>`. The pinned `ssh`'s lines below are predicted
 (`PORT` stands for the row's port); every row holds burrowd's to `sshd`'s.
 
@@ -243,7 +243,7 @@ in the log alone (R-bw04-5); where `sshd` has no such condition, the text is
 | `strict_kex_violation`, `kex_failed`, `message_unexpected`, `malformed`, `mac_mismatch`, `packet_too_long`, `packet_too_short`, `padding_short`, `padding_overrun`, `unaligned`, `sequence_wrapped` | the shared transport refusals, against a scripted client | DISCONNECT with the client's codes (MAP) |
 | `service_refused` | a service other than `ssh-userauth` | (a scripted client) |
 | `auth_method_refused` | `none`, `password`, `keyboard-interactive`, `hostbased`, others (logged, not final) | `burrowtest@127.0.0.1: Permission denied (publickey).` once every method `ssh` has is spent |
-| `auth_key_unlisted`, `auth_user_unknown`, `auth_root_refused`, `auth_strict_modes`, `auth_key_unsupported` | no matching line; no such account; root (R-bw04-3); a group- or world-writable home, `.ssh` or file, or one another user owns; a key that is not `ssh-ed25519` — all alike to the client, so no account is disclosed (RFC 4252 §5) | `burrowtest@127.0.0.1: Permission denied (publickey).` |
+| `auth_key_unlisted`, `auth_user_unknown`, `auth_root_refused`, `auth_strict_modes`, `auth_key_unsupported` | no matching line; no such account; root (root over the network, below); a group- or world-writable home, `.ssh` or file, or one another user owns; a key that is not `ssh-ed25519` — all alike to the client, so no account is disclosed (RFC 4252 §5) | `burrowtest@127.0.0.1: Permission denied (publickey).` |
 | `auth_sig_bad` | a signature that does not verify over the session identifier: another session's, another key's, a changed field | the same, for a scripted client |
 | `auth_tries_exceeded` | MaxAuthTries | `Received disconnect from 127.0.0.1 port PORT:2: Too many authentication failures`, `Disconnected from authenticating user burrowtest 127.0.0.1 port PORT` |
 | `auth_changed` | the user or service changed between requests | (a scripted client) |
@@ -255,7 +255,7 @@ in the log alone (R-bw04-5); where `sshd` has no such condition, the text is
 | `subsystem_refused` | `subsystem` (`-s … sftp`) | `subsystem request failed on channel 0` |
 | `x11_refused` | `x11-req` (`-X`) | `X11 forwarding request failed on channel 0`, and the command runs |
 | `agent_refused` | `auth-agent-req@openssh.com` (`-A`) | nothing; the command runs |
-| `env_refused` | an `env` name outside R-bw04-4's list (logged, not final) | nothing |
+| `env_refused` | an `env` name outside the accepted list (below) (logged, not final) | nothing |
 | `exec_twice` | a second `exec` on the channel | (a scripted client) |
 | `exec_failed` | the user's shell cannot be started | the pinned `sshd`'s text for it, measured |
 | `channel_unknown`, `channel_closed`, `window_exceeded`, `channel_packet_too_large`, `window_overflow` | the client's channel misbehaves (data for no channel, after its EOF or CLOSE, past burrowd's window or maximum packet) | (a scripted client) |
@@ -288,7 +288,7 @@ to stderr (`-e`) or the `-E` file:
 ```
 
 The time in UTC (`date -u`'s ISO form), the client's address and port
-(R-bw04-7), the user as sent (bytes outside printable ASCII as `\ooo`, at
+(the client's address, below), the user as sent (bytes outside printable ASCII as `\ooo`, at
 most 64 bytes, so a name cannot forge a line), the fingerprint of the key
 that authenticated (or of the last key offered, else `-`), the outcome by
 name, and the exit status (`status N`, `signal TERM`, or `-`). Never a
@@ -336,7 +336,7 @@ status. A row prints `PASS`/`FAIL <row>` at column 0. Rows on both tiers.
   `PermitRootLogin no`), `auth-methods` (`PreferredAuthentications=
   password,keyboard-interactive`), `auth-unknown-user`,
   `auth-forced-command` (`command="…"` in `authorized_keys`, with
-  `SSH_ORIGINAL_COMMAND`, as bw03's recorder row), `auth-nologin`.
+  `SSH_ORIGINAL_COMMAND`, as den over burrow's recorder row), `auth-nologin`.
 - **The session:** `session-cat-64m` (64 MiB of random bytes through `cat`,
   compared by digest with the input and with `sshd`'s output),
   `session-interleaved` (stdout and stderr interleaved, byte for byte),
@@ -413,56 +413,56 @@ above the clock's tick.
 |---|---|---|
 | connect to the first byte of `echo`, wall, burrowd / sshd | 0.8x to 3x (sshd re-executes itself per connection; burrowd forks four times and does its X25519 and two Ed25519 operations in checked-`int` code) | at most 6x |
 | server CPU per login | 2x to 10x sshd's | at most 25x |
-| 64 MiB through `cat`, wall | 3x to 6x sshd's (bw02's client rate: 1.19 s release) | at most 12x |
+| 64 MiB through `cat`, wall | 3x to 6x sshd's (the auth-and-channels work's client rate: 1.19 s release) | at most 12x |
 | 64 MiB through `cat`, server CPU | 5x to 20x | at most 50x |
-| R-bw04-2: (A) / (B), connect to first byte, wall | 1.00x to 1.15x (three more forks and six pipe round trips, under 3 ms) | reported, not gated |
+| pre-authentication isolation: (A) / (B), connect to first byte, wall | 1.00x to 1.15x (three more forks and six pipe round trips, under 3 ms) | reported, not gated |
 
 ### Rulings to recommend
 
-- **R-bw04-1, the name and the binary.** (A) `burrowd`, installed beside
+- **The name and the binary.** (A) `burrowd`, installed beside
   `ssh` (on PAX `/bin/burrowd`); (B) another name. Recommended: (A), with
   the flags above mirroring `sshd`'s, its configuration a subset of
   `sshd_config(5)` read from `-f` (default `/etc/burrowd/burrowd_config`;
   absent is the defaults, where `sshd` refuses to start without one) and its
   host key from `HostKey` (default `/etc/burrowd/ssh_host_ed25519_key`).
-- **R-bw04-2, pre-authentication isolation.** (A) a separate process with
+- **Pre-authentication isolation.** (A) a separate process with
   no privileges; (B) one process, root until authentication. Recommended:
   **(A) on linux and PAX**, as the process model above, measured against
   (B) built as a row program. What PAX supports for it, from its kernel
   README at its trunk: `fork` (a copy of every page, no copy-on-write),
   `execve`, `wait4`, pipes, AF_UNIX socketpairs, `setresuid`,
-  `setresgid` and `setgroups` (px103's credentials, which that lane calls
+  `setresgid` and `setgroups` (PAX's credentials work, which that lane calls
   enforced for honest programs and not yet a boundary against an
   attacker), `PR_SET_NO_NEW_PRIVS` and `PR_SET_DUMPABLE`; no `chroot`
   (refused by name for root), so the worker runs in `/` and not in an empty
   root. macOS cannot do (A) or drop to the user at all (`set_ids` is
   `unsupported`), so burrowd there serves the invoking user alone.
-- **R-bw04-3, root over the network.** (A) refused always; (B) refused by
+- **Root over the network.** (A) refused always; (B) refused by
   default, with a line allowing key-only root. Recommended: **(A)**:
   `PermitRootLogin` takes `no` only; root logs in as a user and runs `sudo`
-  (PAX has it since px103). Refused alike to the client (`Permission
+  (PAX has it since its credentials work). Refused alike to the client (`Permission
   denied (publickey).`), named in the log.
-- **R-bw04-4, accepted `env` names.** (A) `GIT_PROTOCOL` only; (B) also
+- **Accepted `env` names.** (A) `GIT_PROTOCOL` only; (B) also
   `LANG` and `LC_*`. Recommended: **(A)**: `AcceptEnv` takes
   `GIT_PROTOCOL` only, so an `sshd_config` line `AcceptEnv GIT_PROTOCOL`
   means the same to both servers; other names are logged (`env_refused`)
   and dropped, and the session's locale is the shell's default.
-- **R-bw04-5, the refusal's text.** (A) where `sshd` sends a DISCONNECT for
+- **The refusal's text.** (A) where `sshd` sends a DISCONNECT for
   the same condition, the same code and text, the name in the log alone,
   and `burrowd: <name>: <detail>` elsewhere; (B) the name in every
   DISCONNECT. Recommended: (A), so the client's bytes match `sshd`'s.
-- **R-bw04-6, the default listen address.** (A) loopback (`127.0.0.1` and
+- **The default listen address.** (A) loopback (`127.0.0.1` and
   `::1`) unless `ListenAddress` names another; (B) every address, as
   `sshd`. Recommended: (A): a LAN listener is a line the installer writes on
   purpose (B6, on PAX), and no row of this lane binds one.
-- **R-bw04-7, the client's address.** wolf-std has no peer address.
+- **The client's address.** wolf-std has no peer address.
   (A) on linux, `/proc/net/tcp` and `tcp6`, the entry whose inode is the
   connection's (one of `/proc/self/fd`'s sockets, the listener closed in
   the monitor), and elsewhere `UNKNOWN` and port 0, named in the log; and a
   wolf-std issue for `net.peer_address` (getpeername; PAX answers it); (B)
   wait for std. Recommended: (A) now; PAX, which has no `/proc/net`, needs
   the std call for B6's log.
-- **R-bw04-8, CI.** (A) the server rows join the labelled Linux job beside
+- **CI.** (A) the server rows join the labelled Linux job beside
   the transport and session rows (the footprint `cross-cutting`, a
   `full-matrix` run before the merge); (B) the local gauntlet only (the
   footprint `module`). Recommended: (A): the rows need only the pinned
@@ -470,12 +470,12 @@ above the clock's tick.
   as den's rows do.
 
 **Answered at the prediction (2026-11-08):** all eight as recommended.
-R-bw04-2's (A) holds on linux and PAX, measured against the one-process
+Pre-authentication isolation's (A) holds on linux and PAX, measured against the one-process
 row program; on macOS burrowd serves only the user who runs it and refuses
 to start as root, and the README says so. PAX's set-ID is not yet a
-boundary against an attacker (px103's own words), so there the privilege
+boundary against an attacker (PAX's own words), so there the privilege
 separation is defence in depth, not a guarantee; the README says that too.
-R-bw04-7's wolf-std issue is filed from this lane. The unprivileged
+The client's address: its wolf-std issue is filed from this lane. The unprivileged
 account is made at row time inside the row's own container, so the image
 does not change.
 
@@ -676,7 +676,7 @@ burrowd's start refuses root only where it is neither `linux` nor `pax`.
 3. **Set-ID into the user.** The session runs `process.set_ids(uid, gid,
    groups)` before the user's shell, and the worker drops to `burrowd` the
    same way. PAX's set-ID holds for honest programs but is not yet a
-   boundary against an attacker (px103's words), so on PAX the separation is
+   boundary against an attacker (PAX's words), so on PAX the separation is
    defence in depth. A row: `id` inside a session prints the user's uid, gid
    and groups, and the worker's and session's `/proc/PID/status` ids, as
    `priv-worker` does on linux.
@@ -750,7 +750,7 @@ the `PROTOCOL`, `PROTOCOL.chacha20poly1305` and `PROTOCOL.key` notes were
 extracted, by name. The pinned `ssh`, `sshd` and `ssh-keygen` are run as
 black boxes only. wolf-std's `net`, `process`, `fs`, `signal`, `env` and
 `os.users` were read as the organisation's own code, and PAX's kernel
-README and its px103, px104 and px105 notes for what PAX supports. No
+README and its notes for what PAX supports. No
 listening socket outside loopback: every row binds `127.0.0.1` or `::1`.
 
 ## Inputs verified

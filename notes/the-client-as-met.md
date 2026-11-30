@@ -1,4 +1,4 @@
-# bw03b — the client, as people first meet it (burrow#5, the `-T` shell, #3)
+# The client, as people first meet it (burrow#5, the `-T` shell, #3)
 
 ## Prediction
 
@@ -116,7 +116,7 @@ What burrow will do with no command:
   runs the shell without one. The pinned `ssh` would allocate a pty here: a
   recorded difference.
 - **Still refused by name:** `-t` (`option_unsupported`, as today) and
-  `RequestTTY` (any value, R-bw03b-2). burrow never sends `pty-req`.
+  `RequestTTY` (any value; `RequestTTY`, below). burrow never sends `pty-req`.
 - `shell_unsupported` goes away; `cli-no-command` becomes the pipe row
   below.
 
@@ -162,7 +162,7 @@ REFUSED — no wolf`, `FAIL setup no burrow binary`). The next nightly,
 2026-11-07 at `0d98ce9` (run 42369416059), is green, with its Linux job
 done in six minutes. Nothing in burrow was at fault: the image depends on
 the snapshot archive being up at each run, since CI caches the toolchain
-and the oracle but rebuilds the image every time. R-bw03b-3 decides what
+and the oracle but rebuilds the image every time. The decision on burrow#3, below, decides what
 to do.
 
 ### 4. The README and the stick
@@ -176,9 +176,9 @@ the next PAX stick's README: the key, the hex route for reading a public
 key line off PAX's console with `od`, and `ssh -T` to check it, with no
 `~/.ssh/config` step.
 
-### What changes, and what bw04 shares
+### What changes, and what the server work shares
 
-bw04 (the server) works on burrow at the same time. This lane keeps to the
+The server work (B5) goes on in burrow at the same time. This lane keeps to the
 client's config, known_hosts and channel-request paths:
 
 - `src/config/config.lu`, `src/config_test.lu`: the keyword, the defaults.
@@ -201,24 +201,24 @@ so `measure` is predicted within its margins as before.
 
 ### Rulings to recommend
 
-- **R-bw03b-1, no command on a terminal without `-T`:** (a) refused by name
+- **No command on a terminal without `-T`:** (a) refused by name
   before connecting (`pty_unsupported`), pointing at `-T`; (b) as (a) but
   after the login, like the old `shell_unsupported`; (c) start the shell
   without a pty anyway, as with `-T`. Recommended: (a). (c) would give a
   shell with no prompt and no line editing beyond the local terminal's,
   which reads as a hang; (b) spends a connection to say what is known
   before it.
-- **R-bw03b-2, `RequestTTY`:** (a) still refused by name, any value, until
+- **`RequestTTY`:** (a) still refused by name, any value, until
   B7; (b) take `no` as `-T` now. Recommended: (a), so the config surface
   grows with the feature.
-- **R-bw03b-3, burrow#3:** (a) the named cause above, in this note and on
+- **burrow#3:** (a) the named cause above, in this note and on
   the issue, and a follow-on for CI to keep the built image between runs
   (a cross-cutting change: the workflow and its cache key); (b) that
   change in a second, cross-cutting PR from this lane; (c) in this PR.
   Recommended: (a). More apt retries would not have helped (three were
   spent), the next nightly is green, and this PR stays `module` so it can
   merge on local evidence by the stick.
-- **R-bw03b-4, the live greeting:** (a) compared in memory, printed and
+- **The live greeting:** (a) compared in memory, printed and
   kept with the name replaced; (b) exit codes only. Recommended:
   (a).
 
@@ -398,14 +398,14 @@ compares byte for byte. Matching the rest is a follow-on, listed below.
 
 ## Rulings
 
-- **R-bw03b-1 (a):** no command at a terminal without `-T` is refused by
+- **No command on a terminal without `-T` (a):** no command at a terminal without `-T` is refused by
   name before connecting (`pty_unsupported`), pointing at `-T`.
-- **R-bw03b-2 (a):** `RequestTTY` stays refused by name, whatever its
+- **`RequestTTY` (a):** `RequestTTY` stays refused by name, whatever its
   value, until B7.
-- **R-bw03b-3 (a):** burrow#3's cause is named on the issue (the two runs,
+- **burrow#3 (a):** burrow#3's cause is named on the issue (the two runs,
   the snapshot archive's outage, the next nightly green), and keeping the
   built image between CI runs is burrow#6, a cross-cutting follow-on.
-- **R-bw03b-4 (a):** the live greeting is compared in memory and printed
+- **The live greeting (a):** the live greeting is compared in memory and printed
   and kept only with its name replaced.
 
 ## Issues
@@ -427,7 +427,7 @@ compares byte for byte. Matching the rest is a follow-on, listed below.
 - [x] The shell with no pty under `-T` (and on a pipe), byte-clean, the exit
   mapped; `-t`, `RequestTTY` and a terminal without `-T` refused by name;
   each row red first, and the live greeting from the fixture's environment.
-- [x] burrow#3 diagnosed and its cause named (R-bw03b-3).
+- [x] burrow#3 diagnosed and its cause named (the decision on burrow#3).
 - [x] The README, MAP, SOURCES and CHANGELOG refreshed; the stick's ssh
   section drafted above.
 - [ ] The final gauntlet green at the head, the plant red by name at

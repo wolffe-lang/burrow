@@ -1,4 +1,4 @@
-# bw03 — den over burrow (B4)
+# den over burrow (B4)
 
 ## Prediction
 
@@ -7,7 +7,7 @@ before any run of the pinned OpenSSH, of den or of GitHub for this lane,
 from den's `src/transport/ssh.lu` and `src/transport/channel.lu`, den's
 `src/wiregit/command.lu` (where `--upload-pack=` is read), den's
 `tools/ssh-test.py` and `tools/ssh-peer.py` (its ssh rows and their
-fixture), bw02's note and `cli-den-argv`, `ssh(1)` and `ssh_config(5)`.
+fixture), the auth-and-channels note and `cli-den-argv`, `ssh(1)` and `ssh_config(5)`.
 Every behaviour of den, the pinned `ssh` and GitHub's server below is a
 prediction; the evidence index records each hit and miss.
 
@@ -51,7 +51,7 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no
 ### What burrow-as-`ssh` must do with each
 
 burrow, built at its head and linked as `ssh` in a directory first on
-PATH, takes every word above as bw02 left it (`cli-den-argv` already runs
+PATH, takes every word above as the auth-and-channels work left it (`cli-den-argv` already runs
 that argv): the eight options; `-p`; `--`; HOST as `[user@]host`, with a
 `Host` block's `HostName`, `Port` and `User` applied for an alias (first
 value wins, so a user in HOST beats the block's `User`); the known_hosts
@@ -77,7 +77,7 @@ byte. Two places could break it, and the rows watch both:
 `shell_unsupported` before it connects, so `burrow -T git@github.com`
 without a key never reaches GitHub (exit 255, no `Permission denied`
 line), where the pinned `ssh` is refused authentication. The fix moves
-that refusal after the login (R-bw03-1): a probe without a key is refused
+that refusal after the login (the no-command decision, below): a probe without a key is refused
 as `ssh` refuses it, and a login with no command still refuses by name,
 never starting a shell. `cli-no-command` follows: it logs in first.
 
@@ -160,7 +160,7 @@ ed25519 line (`api.github.com/meta`, fetched into SOURCES), strict:
   FAILURE listing `publickey`; both exit 255 and both print
   `git@github.com: Permission denied (publickey).` last.
 - Red first at `2077c87` (`shell_unsupported`, no connection), green after
-  R-bw03-1. Each row SKIPs by name when github.com port 22 does not answer.
+  the decision on no command. Each row SKIPs by name when github.com port 22 does not answer.
 
 ### The live push (`tools/check-live`)
 
@@ -190,7 +190,7 @@ resolver on PAX (wolf-lang#831, wolf-std#4), den keeps the URL
 `HostName` an address from `api.github.com/meta`'s `git` ranges, and
 `HostKeyAlias github.com`, so the known_hosts line is GitHub's published
 one. The console kernel's network is the other gap, PAX's own; no root
-store is needed (ssh has no X.509). burrow reads `/dev/urandom` (R-bw01-4):
+store is needed (ssh has no X.509). burrow reads `/dev/urandom` (the entropy decision, notes/the-transport.md):
 the px lane must find one on PAX. The note drafts that lane's first items.
 
 ### Measured (`tools/measure-den`)
@@ -204,7 +204,7 @@ CPU is den's `wait4` rusage, which includes the `ssh` it waits for; den is
 the same binary both ways, so the ratio isolates the ssh client. Predicted:
 den's own work dominates (inflating, hashing and writing about 3,300
 objects), and burrow's decryption of 13 MB costs about 0.25 s CPU against
-the pinned `ssh`'s 0.03 s (bw02's `cat` rates), so CPU through burrow / through
+the pinned `ssh`'s 0.03 s (the auth-and-channels work's `cat` rates), so CPU through burrow / through
 `ssh` between 1.02x and 1.3x and wall between 0.95x and 1.4x. The gate's
 margins: at most 2x for each. It runs on a quiet block with the light lock
 held (a perf step).
@@ -215,13 +215,13 @@ held (a perf step).
   toolchain and build, its git oracle by digest), `tools/check-github`,
   `tools/check-live`, `tools/measure-den`; the pin `burrow-den.toml`; the
   gate's steps; `tools/in-container` passes the two live variables through
-  when set; R-bw03-1 in `src/burrow.lu`. No change to the transport, the
+  when set; the no-command decision, below, in `src/burrow.lu`. No change to the transport, the
   auth, the channel or the session is predicted.
 - **den: nothing.** Its trunk `ef0bb0c` is built as it is, and its argv,
   its wrappers' shape and its rows are read, never edited. If den needed a
-  change, the lane would hand back with an R-bw03-N.
+  change, the lane would hand back with a decision to make.
 
-### The re-pin to den `ac2332b` (R-bw03-7 applied)
+### The re-pin to den `ac2332b` (den's command form for GitHub, applied)
 
 Written 2026-11-06 15:26Z, after den's fix merged (den trunk `ac2332b`)
 and before any change or run at it, from den's `src/transport/ssh.lu` at
@@ -269,7 +269,7 @@ that trunk, its CHANGELOG and `notes/vc22-the-smart-http-transport.md`.
   the per-run pushes are alike through both clients, cloned back alike,
   then deleted.
 - **`measure-den`:** inside its 2x margins, CPU near 1.0x. (Missed on wall
-  in the first final take; R-bw03-8.)
+  in the first final take; measure-den's wall margin, below.)
 - **burrow's `src/`:** unchanged.
 
 ## Forbidden
@@ -293,7 +293,7 @@ directory on the Linux host, and only its public line left it. The plant
 branch has no PR and no CI run.
 
 At the re-pin, den's ssh transport, CHANGELOG, toolchain and oracle pins
-and its vc22 note were read as the consumer's (SOURCES), and `sshd(8)`'s
+and its smart-HTTP transport note were read as the consumer's (SOURCES), and `sshd(8)`'s
 `command=` option, a section of a page already on the list; still no git
 source or git documentation. The live row's URL and key path reach the
 job only as environment variables, set inside it from the lane's 0600
@@ -327,7 +327,7 @@ Footprint: cross-cutting
 - GitHub's published host key (`ci/github-known-hosts`) and fingerprint,
   from GitHub's meta API and its fingerprints page, by sha256 in SOURCES.
 - `tools/in-container` gains a pass-through for three variables, and the
-  gate gains its B4 steps; CI's workflow is unchanged (R-bw03-3).
+  gate gains its B4 steps; CI's workflow is unchanged (den's rows in CI, below).
 
 | hardware | used for |
 |---|---|
@@ -342,14 +342,14 @@ Commits, in order (the row first wherever a row exists):
   environment, the passwd home); `3a9687d` the gate's den steps.
 - `ba1f956` `882e14d` `tools/check-github`, red against `2077c87`'s burrow;
   `4c4fb9c` the gate's `github` step and its SKIP.
-- `9b83991` `cli-no-command` logs in first (red); `8fecc2f` R-bw03-1, the
+- `9b83991` `cli-no-command` logs in first (red); `8fecc2f` the no-command decision, the
   fix; `43d4e18` the rejection rows' assertions.
 - `e84fa3c` `tools/denlib.py`; `2c035b8` `tools/check-live`; `8eca493`
   `9c881db` `27c8085` `tools/measure-den` and its size; `4aef680`
   `tools/check-static`; `2e0fa05` the gate's last steps; `13a8ef8` counts
   and flushes.
 - `a8acd52` `tools/diag-command-form`, the read-only probe of the fixture
-  server's command form (R-bw03-7).
+  server's command form (den's command form for GitHub, below).
 - `292e148` `9540a7d` README, `dd05cec` MAP, `c4a4dea` SOURCES, `4a27c96`
   CHANGELOG; and this note.
 - The re-pin: `cf7b9b0` its prediction; `132c0d3` the command recorder;
@@ -358,7 +358,7 @@ Commits, in order (the row first wherever a row exists):
   leftovers check (red); `2bf1d0a` the work directories removed;
   `23689ab` README, `3f94c57` MAP, `827a3f2` SOURCES, `1f6ed05` CHANGELOG;
   and this note.
-- R-bw03-8: `14f58dc` measure-den gates CPU only, `3ab5d2d` the gate's
+- measure-den's wall margin: `14f58dc` measure-den gates CPU only, `3ab5d2d` the gate's
   line, `55ae4fe` MAP; and this note.
 
 ## Evidence index
@@ -377,7 +377,7 @@ both tiers.
 
 - den's rows needed no burrow change, as predicted: at `882e14d`, whose
   burrow source is `2077c87`'s, all 18 passed on their first full run. Their
-  red is the plant's (below): they are rows that hold behaviour bw02 built.
+  red is the plant's (below): they are rows that hold behaviour the auth-and-channels work built.
 - `github-host-key` and `github-no-key` were red at `882e14d`, by name:
   burrow refused `shell_unsupported` before connecting. Both passed after
   `8fecc2f`.
@@ -409,16 +409,16 @@ both tiers.
 | receive-pack is sent `version=2` too, and serves v0 framing | hit (`receive version=2` in the wrappers' log; den's push reads it) |
 | den's rows need no burrow change | hit (above) |
 | den's early close (v0 refusal, a push den rejects) puts nothing on its stderr from either client | hit: `den-v0-refusal` and `den-push-rejected` equal through both |
-| burrow-as-`ssh` and the pinned `ssh` read the same `$HOME/.ssh` | **miss**: the pinned `ssh` reads `~/.ssh` from the passwd entry, never `$HOME` (its `-v` names `/root/.ssh`); the rows install their `.ssh` as the container user's own (R-bw03-5) |
+| burrow-as-`ssh` and the pinned `ssh` read the same `$HOME/.ssh` | **miss**: the pinned `ssh` reads `~/.ssh` from the passwd entry, never `$HOME` (its `-v` names `/root/.ssh`); the rows install their `.ssh` as the container user's own (the client's home, below) |
 | a remote's stderr reaches den's stderr alike | hit: `error: denying non-fast-forward …` from the server's receive-pack, byte for byte (`den-push-server-rejected`) |
-| with no command, burrow refuses before connecting, so the GitHub rows are red until R-bw03-1 | hit (above) |
+| with no command, burrow refuses before connecting, so the GitHub rows are red until no command is decided (below) | hit (above) |
 | GitHub offers `curve25519-sha256`, strict kex, `ssh-ed25519`, `chacha20-poly1305@openssh.com`, EXT_INFO with `server-sig-algs` | hit, with `publickey-hostbound@openssh.com` too; the pinned `ssh` chose `mlkem768x25519-sha256`, burrow `curve25519-sha256` |
 | GitHub's ed25519 fingerprint is the published `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU` | hit, and both clients accepted the published line strictly |
 | with no identity both are refused `git@github.com: Permission denied (publickey).`, exit 255 | hit (burrow sent `none`, as RFC 4252 §5.2 names the methods) |
 | static binaries with no interpreter | hit: no `PT_INTERP`, no dynamic section; the static `burrow-keygen` also ran on a Linux host whose userland is not the image's (it made the deploy key) |
-| the measurement fixture: 300 commits and 40 large files, about 3,300 objects and a 13 MB pack, inside den's bounds | **miss**: 3,243 objects and a 17 MB pack, and den's clone through burrow was SIGKILLed at the container's 12 GiB cap. Through the pinned `ssh` alone, den's peak RSS was 348 MiB at 30 commits, 954 MiB at 60, 3.3 GiB at 120 and 12.2 GiB at 300 (no large files): den's, growing faster than the history, whichever client carries it (den#63, R-bw03-4). The fixture is 60 commits and 8 large files |
+| the measurement fixture: 300 commits and 40 large files, about 3,300 objects and a 13 MB pack, inside den's bounds | **miss**: 3,243 objects and a 17 MB pack, and den's clone through burrow was SIGKILLed at the container's 12 GiB cap. Through the pinned `ssh` alone, den's peak RSS was 348 MiB at 30 commits, 954 MiB at 60, 3.3 GiB at 120 and 12.2 GiB at 300 (no large files): den's, growing faster than the history, whichever client carries it (den#63; the measurement's size, below). The fixture is 60 commits and 8 large files |
 | CPU through burrow / through `ssh` between 1.02x and 1.3x, wall between 0.95x and 1.4x, margins 2x | CPU hit (1.04x); wall a miss low (0.83x): den's wall time is mostly I/O and swings 10–45 s between rounds on a shared host, so the wall minimum is noise-bound; both inside the margins |
-| the live push and its clone-back alike through both clients | at den `ef0bb0c`, **blocked by den's command form**: GitHub accepted the deploy key and refused den's first push, `Invalid command: 'git-receive-pack' '<live>'`, through either client (below; R-bw03-7). At den `ac2332b`, hit (below) |
+| the live push and its clone-back alike through both clients | at den `ef0bb0c`, **blocked by den's command form**: GitHub accepted the deploy key and refused den's first push, `Invalid command: 'git-receive-pack' '<live>'`, through either client (below; den's command form for GitHub). At den `ac2332b`, hit (below) |
 | the re-pin: den's argv the same option words, then `-- HOST PROGRAM 'PATH'` with a plain program bare | hit: den starts `ssh` with 20 words after the program name (16 option words, `--`, the host, two command words), its command `git-receive-pack '<live>'`, `GIT_PROTOCOL` `version=2` |
 | the re-pin: the `den-command-*` rows red at `ef0bb0c` (three) with the guard green, all four green at `ac2332b` | hit (above) |
 | the re-pin: den's 18 rows green with no burrow change; `den-v0-refusal` leaves no destination, alike | hit |
@@ -455,7 +455,7 @@ in size: key login, the session and `exec` work end to end between burrow
 and GitHub. (A first run of the same probe from the lane's copy, before the
 tool was committed, gave the same three verdicts, with the pinned `ssh`'s
 advertisement one byte longer: GitHub's advertisement varies per
-connection.) The change is den's (R-bw03-7); the live row waits on it, and
+connection.) The change is den's (den's command form for GitHub, below); the live row waits on it, and
 nothing on the fixture changed: it is still empty. Every log, record and
 evidence file of these runs was scanned for the URL, the repository path
 and name, the key's path and private key text: none.
@@ -505,7 +505,7 @@ Per round, CPU ran 1.73–2.96 s through burrow and 1.66–3.68 s through
 `ssh`, wall 9.9–30.1 s and 12.0–45.2 s: the first rounds are the slow ones
 for both. den's peak RSS was 1,335 MiB each way. burrow's own share is the
 difference of the minima, about 0.07 s of CPU for 3 MiB, in line with
-bw02's `cat` rate. The final record's `measure-den` step, in the PR body,
+the auth-and-channels work's `cat` rate. The final record's `measure-den` step, in the PR body,
 is the merge's number.
 
 **The first final take, void** (at `a7d00a0`, the whole gauntlet with the
@@ -525,15 +525,15 @@ fifth round through `ssh` ran 5.3 s with the same CPU as every other
 so the minimum of wall times measures the host, not the ssh client, and
 one fast round moved it by 2x. The record was voided (kept as
 `*.void-measure-wall` with a `VOID.txt` beside it), and the row now gates
-CPU only (R-bw03-8, `14f58dc`).
+CPU only (measure-den's wall margin, below; `14f58dc`).
 
-**Where constant time matters.** Unchanged from bw02: the Poly1305 tag
+**Where constant time matters.** Unchanged from the auth-and-channels work: the Poly1305 tag
 check through `wire.ct_eq`; the user key's signature is not constant time
 (wolf-std's `curve25519.sign`). B4 adds no comparison of secret data.
 
 **Rulings.**
 
-- **R-bw03-8, measure-den's wall margin.** The first final take was red on
+- **measure-den's wall margin.** The first final take was red on
   wall alone, 2.01x, from one fast round through `ssh`, CPU 0.97x (above).
   (a) Gate CPU only, at 2x, and report wall (implemented: the timed-rows
   rule times the child's CPU from rusage and takes the minimum of
@@ -541,7 +541,7 @@ check through `wire.ct_eq`; the user key's signature is not constant time
   the wall margin and widen it; (c) keep it and retake until a take is
   green (no: that measures luck). Recommended: (a).
 
-- **R-bw03-1, no command.** burrow refused `shell_unsupported` before it
+- **No command.** burrow refused `shell_unsupported` before it
   connected, so a keyless `ssh -T git@github.com` never reached GitHub.
   (a) Refuse after the login, before any channel (implemented: a keyless
   probe is refused authentication as `ssh` refuses it; a login with no
@@ -549,8 +549,8 @@ check through `wire.ct_eq`; the user key's signature is not constant time
   a pty under `-T`, so `ssh -T git@github.com` with a key prints GitHub's
   greeting as `ssh` does; (c) keep the refusal before connecting, and drop
   the GitHub row. Recommended: (a); (b) when a lane wants interactive use on
-  PAX (it amends R-bw02-10).
-- **R-bw03-2, the live fixture.** The row needs a private, disposable
+  PAX (it amends the no-command decision in notes/auth-and-channels.md).
+- **The live fixture.** The row needs a private, disposable
   repository with this lane's deploy key (write access), its URL in
   `BURROW_LIVE_SSH_URL` and the key's path in `BURROW_LIVE_SSH_KEY`, both
   set only in the lane's environment. The row writes only
@@ -560,7 +560,7 @@ check through `wire.ct_eq`; the user key's signature is not constant time
   which it deletes at the end. (a) As above (implemented); (b) the fixture
   is seeded with a default branch first, and the row writes only its per-run
   refs. Recommended: (a).
-- **R-bw03-3, den's rows in CI.** den's git oracle is built by den's own
+- **den's rows in CI.** den's git oracle is built by den's own
   tools in den's image, whose packages are not snapshot-pinned, so a fresh
   runner is not held to reproduce its digest. (a) den's rows, GitHub, the
   live row and the measurements run in the local gauntlet only; CI's
@@ -569,33 +569,33 @@ check through `wire.ct_eq`; the user key's signature is not constant time
   burrow's); (c) build git 2.56.0 from den's verified tarball in burrow's
   snapshot-pinned image, under a digest burrow pins. Recommended: (a) now,
   (c) as a follow-on lane if den's rows should run in CI.
-- **R-bw03-4, the measurement's size.** den's clone holds the history in
+- **The measurement's size.** den's clone holds the history in
   memory and its peak RSS grows faster than the history (above). (a) A
   fixture den clones comfortably, 60 commits and 8 incompressible 256 KiB
   files (implemented); (b) wait for a streaming clone in den. Recommended:
   (a), and the den issue below.
-- **R-bw03-5, the client's home.** The pinned `ssh` reads `~/.ssh` from the
-  passwd entry, burrow from `$HOME` (R-bw02-4). (a) Each row installs its
+- **The client's home.** The pinned `ssh` reads `~/.ssh` from the
+  passwd entry, burrow from `$HOME` (the home directory, notes/auth-and-channels.md). (a) Each row installs its
   `.ssh` as the container user's own and sets `HOME` to that directory, so
   den's argv stays exactly den's (implemented; the tools refuse to do it
   outside the pinned container); (b) pass `-F` and `UserKnownHostsFile` to
   the pinned `ssh` (not den's argv: not the same rows). Recommended: (a).
-- **R-bw03-6, the resolver on PAX** (the track's "decide at bw03"). (a)
+- **The resolver on PAX** (the track's "decide at B4"). (a)
   No resolver in burrow: `~/.ssh/config`'s `HostName` (an address from
   GitHub's published `git` ranges) and `HostKeyAlias github.com` (no code;
   the px lane's first push uses it); (b) a minimal DNS A/AAAA client in
   burrow over UDP from `/etc/resolv.conf`; (c) wait for wolf-std#4's
   resolver. Recommended: (a) for the first PAX push, then (c); (b) only if
   std's resolver is far off, since it would be burrow's alone.
-- **R-bw03-7, den's command form for GitHub.** GitHub's ssh service parses
+- **den's command form for GitHub.** GitHub's ssh service parses
   the command and refuses den's quoted program word (above). (a) den sends
   the program bare when it is a plain word and quotes it otherwise, the path
   always quoted, as git does; den's own rows are unchanged, since a shell
   sees the same argv; (b) burrow rewrites the command (no: burrow passes
   commands as `ssh` does, and the pinned `ssh` fails the same); (c) drop the
   live row. Recommended and accepted: (a), as den's change in its transport
-  lane (vc22, red first: a plain service word sent bare, a non-plain
-  override still quoted). bw03 then moves `burrow-den.toml` to that den
+  lane (den's smart-HTTP work, red first: a plain service word sent bare, a non-plain
+  override still quoted). This work then moves `burrow-den.toml` to that den
   commit, reruns den's rows and takes the live row. **Applied:** den#65
   merged (den trunk `ac2332b`); `de66417` moves the pin, after the
   `den-command-*` rows, red at `ef0bb0c`; the live row is green.
@@ -610,7 +610,7 @@ check through `wire.ct_eq`; the user key's signature is not constant time
   reach in a 12 GiB container. Its wall time is also mostly not CPU (60
   commits: 21 s wall, 1.3 s CPU). The fixture is `tools/measure-den`'s
   (`--commits`, `--binaries`, `--clients ssh`).
-- burrow: none. R-bw03-3's option (c), den's rows in CI from a git built in
+- burrow: none. Option (c) of den's rows in CI, den's rows in CI from a git built in
   burrow's own snapshot-pinned image, is recorded as a follow-on.
 
 ## For the px lane (a draft of its first items)
@@ -630,7 +630,7 @@ What it needs from here:
 3. **The home.** `$HOME/.ssh` with that key (0600), a `known_hosts` with
    GitHub's published line (`ci/github-known-hosts`), and a `config`:
    `Host github.com`, `HostName` an address from GitHub's published `git`
-   ranges, `HostKeyAlias github.com` (no resolver, R-bw03-6).
+   ranges, `HostKeyAlias github.com` (no resolver: the resolver on PAX, above).
 4. **The network.** TCP to port 22 from the console kernel, once PAX's
    network lane lands; then `ssh -T git@github.com` without a key, refused
    as `tools/check-github` holds it, is the first network row.
@@ -652,14 +652,14 @@ What it needs from here:
   rejects and one the server rejects; the v0 refusal; the command `sshd` is
   sent, in git's form. 22 rows, both tiers; den unchanged.
 - [x] GitHub's real server, read only, with no key: the published host key,
-  and the refusal held to the pinned `ssh` (R-bw03-1, red first).
+  and the refusal held to the pinned `ssh` (the no-command decision, above; red first).
 - [x] The live push to the fixture and its clone-back, through both clients,
-  at den `ac2332b` (R-bw03-7 applied in den#65); den's command form held
+  at den `ac2332b` (den's command form for GitHub, applied in den#65); den's command form held
   to git's by the `den-command-*` rows, red first at `ef0bb0c`.
 - [x] For PAX: `tools/build --static`, its shape and digests, and the px
   lane's first items (above).
 - [x] Measured: den's clone through burrow against the pinned `ssh`: CPU
-  1.04x, held to 2x, and wall 0.83x, reported (R-bw03-8; the final
+  1.04x, held to 2x, and wall 0.83x, reported (measure-den's wall margin; the final
   record's `measure-den` step is in the PR body).
 - [ ] The final-head gauntlet record, the plant record and the audit: in the
   PR body.

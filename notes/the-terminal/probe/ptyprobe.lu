@@ -1,6 +1,6 @@
 //! member: false
 //!
-//! bw06 phase 1's probe: what a wolf program at burrow's pin (wolf 0.2.37,
+//! The terminal work's phase 1 probe: what a wolf program at burrow's pin (wolf 0.2.37,
 //! wolf-std 2411d868) can do with a pseudo-terminal, on the host it runs on.
 //! Not burrow: never built by tools/build, never installed.
 //!

@@ -1,4 +1,4 @@
-# px112 — a process group of its own, for every session and for burrowd
+# A process group of its own, for every session and for burrowd
 
 On PAX, burrowd is started at boot by a hook pid 1 runs. pid 1's session has the console as its controlling terminal,
 so burrowd, every session's program and everything they start are in that session, with the console as their terminal.
@@ -51,7 +51,7 @@ Written 2026-11-10 before any change, at `ba2edcc`.
 Development takes on the Linux build host's light slots (two CPUs, the pinned container): the rows tip `f103f72` (log
 sha256 `bd9ccf45…`) and the code's head `1a1ce14` (log sha256 `26356060…`), each with toolchain, oracle, the native build, every
 unit test and the session rows beside the new ones. Those commits are the branch before its rebase onto `610e7a1` (the
-`limits-startups` row's fix below it), kept on `px112-session-before-rebase`; the rebase moved no line of this change,
+`limits-startups` row's fix below it), kept on a before-rebase branch; the rebase moved no line of this change,
 and the same two commits are now `0e02704` and `1d6958c`.
 
 **Red at the rows tip, by name:**

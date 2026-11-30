@@ -1,4 +1,4 @@
-# What burrow needs from wolf for a terminal (bw06)
+# What burrow needs from wolf for a terminal
 
 burrowd, burrow's ssh server, grants a client's `pty-req` (RFC 4254 §6.2) only once wolf can open a
 pseudo-terminal, size it, set its modes, and put a program in a session of its own. At burrow's pin (wolf
@@ -32,13 +32,13 @@ open it again by name in the child.
 - Rows burrow will name: the host has no pty left or refuses one (`io`, the host's number in `os_error()`);
   windows `unsupported`.
 - Hosts: linux, macOS, and PAX (the static linux binary, through its C library: `/dev/ptmx`, `TIOCGPTN`,
-  `TIOCSPTLCK`, which PAX's pty branch, px111, serves). PAX gives a slave the opener's ids, and the opener is the
+  `TIOCSPTLCK`, which PAX's pty branch serves). PAX gives a slave the opener's ids, and the opener is the
   user, so no `chown` is asked for.
 - Measured at the pin: `fs.open_mode("/dev/ptmx", 3)` opens a master on linux and macOS, but nothing in wolf-std
   unlocks or names its slave (linux 7.2.4's `/proc/self/fdinfo` for it carries no `tty-index`). Through the C
   library, the four calls work on both hosts, as root and as an ordinary user.
 - Keep, and keep saying in the spec: a runtime open passes no `O_NOCTTY`, so a session leader with no controlling
-  terminal that opens a free terminal takes it (s290's spec says so; burrow relies on it on all three hosts).
+  terminal that opens a free terminal takes it (wolf-lang#1089's spec says so; burrow relies on it on all three hosts).
 
 ## 2. The window size
 
@@ -127,7 +127,7 @@ What a byte-for-byte row asks: through the pinned `sshd`, a client at a terminal
 
 ## 4. A session of its own
 
-`os_setsid` (wolf-lang#1089, s290) and wolf-std's `process.lead_session`, called in a forked child that leads no
+`os_setsid` (wolf-lang#1089) and wolf-std's `process.lead_session`, called in a forked child that leads no
 group. burrowd calls it for every program, with a pty or without: without one the program then has no
 controlling terminal at all (`/dev/tty` fails), which is what PAX's console needs.
 
@@ -135,7 +135,7 @@ controlling terminal at all (`/dev/tty` fails), which is what PAX's console need
 
 The pty calls (1 to 3) and the new session (4) in one wolf release, with wolf-std's functions at a pin that
 release bundles or names, so burrow moves its toolchain pin once. lupin and the checked machine may refuse each by
-name. A PAX leg on px111's kernel (a fresh pax clone with px111 merged, under QEMU), as s290 had on trunk's: a
+name. A PAX leg on the pty branch's kernel (a fresh pax clone with the pty branch merged, under QEMU), as wolf-lang#1089 had on trunk's: a
 static program opens a pty, starts a child in a new session on its slave, sizes it, and sends it 0x03.
 
 ## What burrow will bind (provisional names)
@@ -145,4 +145,4 @@ burrow's `src/ptyhost` binds, today to refusals and the group call, after the re
 - `open() -> Pty ! {io, unsupported}` with `Pty { master: fs.File, slave: str }`, over the pty open;
 - `set_size(master_or_slave, rows, columns, xpixels, ypixels)` over the size set;
 - `set_modes(slave, pairs)` over the special characters and the flags, `pairs` §8's decoded list;
-- `lead_session()` over `process.lead_session` (today `process.lead_group`, as px112 left it).
+- `lead_session()` over `process.lead_session` (today `process.lead_group`, as the process-group change left it).

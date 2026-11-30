@@ -1,4 +1,4 @@
-# bw01 — the map and the transport (B0, B1)
+# The map and the transport (B0, B1)
 
 ## Prediction
 
@@ -149,7 +149,7 @@ Footprint: cross-cutting
 `PROTOCOL.chacha20poly1305` and `PROTOCOL.certkeys` at its top level: from
 10.1p1 on, `PROTOCOL` points at Internet-Drafts for chacha20-poly1305 and
 strict kex instead. So the oracle and the notes it implements come from one
-signed archive (R-bw01-1). It is built from the tarball, not taken from a
+signed archive (the oracle release, below). It is built from the tarball, not taken from a
 distribution package, so that no distribution patch is in the oracle and the
 build is pinned by the same digests on every host.
 
@@ -213,7 +213,7 @@ byte, and the handshake rows confirm the same derivation against `sshd`.
 | sealed frames aligned as a whole, SERVICE_REQUEST `packet_length` 28 | **miss**: the pinned `sshd` aligns `packet_length` alone under chacha20-poly1305, and the smallest sealed frame is `packet_length` 8; burrow follows the measurement (SERVICE_REQUEST is `packet_length` 24) |
 | strict kex: first packet KEXINIT, nothing else in the first exchange, sequence numbers reset at every NEWKEYS | hit: the two injection rows refuse by name; the first sealed packet each way is number 0 |
 | rekey at 1 GiB, 2^31 packets, an hour, and on the server's KEXINIT | hit in the rekey row (unit) and both traffic rows |
-| rekeys under traffic before authentication | **miss**: the pinned `sshd` treats a client KEXINIT before user authentication as a protocol error and answers UNIMPLEMENTED, and does not rekey there itself; burrow now refuses that by name (`kex_failed`), and the traffic rows log in first with RFC 4252 `none` (R-bw01-3) |
+| rekeys under traffic before authentication | **miss**: the pinned `sshd` treats a client KEXINIT before user authentication as a protocol error and answers UNIMPLEMENTED, and does not rekey there itself; burrow now refuses that by name (`kex_failed`), and the traffic rows log in first with RFC 4252 `none` (the rekey rows' login, below) |
 | the transcript: KEXINIT equal after the cookie | hit except compression: the pinned `ssh` offers `none,zlib@openssh.com` even with `Compression=no` |
 | a handshake costs 10x to 100x OpenSSH's crypto CPU, 1.2x to 3x its wall time | measured by `tools/measure-handshake` on a quiet block after the final record (a perf job may not share one); the numbers are in the PR body |
 | the audit does not know `burrow` | hit (it takes the checkout's path) |
@@ -233,17 +233,17 @@ passes. The rest is wolf-std's (with its own `ct:` lines) or public data.
 
 **Rulings.**
 
-- **R-bw01-1, the oracle release.** (a) OpenSSH 10.0p2, the last tarball
+- **The oracle release.** (a) OpenSSH 10.0p2, the last tarball
   carrying `PROTOCOL.chacha20poly1305` and `PROTOCOL.certkeys`, so the oracle
   and its notes are one signed archive; (b) the current 10.6p2 with the notes
   from 10.0p2; (c) admit the Internet-Drafts 10.1p1+ point at and move to the
   current release. Recommended and implemented: (a); (c) when a lane needs a
   newer server's behaviour.
-- **R-bw01-2, the sealed alignment.** RFC 4253 §6 counts `packet_length` in
+- **The sealed alignment.** RFC 4253 §6 counts `packet_length` in
   the multiple of 8 even for stream ciphers; the pinned `sshd` does not, under
   chacha20-poly1305. (a) follow the oracle (implemented; the RFC rule cannot
   interoperate); (b) the RFC's text. Recommended: (a), stated in MAP.
-- **R-bw01-3, the rekey rows' login.** The pinned `sshd` re-exchanges keys
+- **The rekey rows' login.** The pinned `sshd` re-exchanges keys
   only after user authentication. (a) log in with RFC 4252 `none` as an
   empty-password account in the image, through the test-only
   `--test-auth-none` (implemented: `none` carries no credential, and the
@@ -251,17 +251,17 @@ passes. The rest is wolf-std's (with its own `ct:` lines) or public data.
   (c) build the test options out of release binaries. Recommended: (a) now,
   and B2 replaces the `none` login with `publickey` in those rows and drops
   `--test-auth-none`.
-- **R-bw01-4, entropy.** wolf-std has no entropy source at the pin. (a)
+- **Entropy.** wolf-std has no entropy source at the pin. (a)
   `/dev/urandom` through `std.fs`, refused by name where absent (implemented);
   (b) wait for a std surface. Recommended: (a), and a wolf-std issue for an
   OS random source, which PAX will need.
-- **R-bw01-5, the MAC list.** (a) `hmac-sha2-256`, never used under the AEAD,
+- **The MAC list.** (a) `hmac-sha2-256`, never used under the AEAD,
   so the list is not empty as RFC 4253 §7.1 asks (implemented); (b) an empty
   list; (c) OpenSSH's long list, naming MACs burrow lacks. Recommended: (a).
-- **R-bw01-6, `-` in softwareversion.** §4.2 forbids it; (a) accept it
+- **`-` in softwareversion.** §4.2 forbids it; (a) accept it
   (implemented), since deployed servers send one; (b) refuse. Recommended:
   (a).
-- **R-bw01-7, RFC 9142's MUST.** `diffie-hellman-group14-sha256` is refused
+- **RFC 9142's MUST.** `diffie-hellman-group14-sha256` is refused
   by name, not implemented. Recommended: keep it so unless a target server
   lacks curve25519.
 

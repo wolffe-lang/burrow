@@ -1,4 +1,4 @@
-# px112 — one packet a turn: transport messages never stall a session
+# One packet a turn: transport messages never stall a session
 
 On PAX, `ssh host` at a terminal (the pty refused, the login shell served) sometimes hung after a line was typed. The
 cause is burrow's, on both sides of a session, and measured black box:

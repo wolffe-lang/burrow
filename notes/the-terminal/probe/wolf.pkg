@@ -1,4 +1,4 @@
-// bw06 phase 1's probe only: the C library's pty calls need `ffi`.
+// The terminal work's phase 1 probe only: the C library's pty calls need `ffi`.
 // burrow itself (src/wolf.pkg) declares no `ffi`.
 pkg {
     name: "ptyprobe",

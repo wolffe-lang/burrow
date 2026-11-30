@@ -1,4 +1,4 @@
-# bw02 — auth, keys, channels and the CLI (B2, B3)
+# Auth, keys, channels and the CLI (B2, B3)
 
 ## Prediction
 
@@ -54,7 +54,7 @@ Around that:
   then the signed request; the row's `sshd` log shows a publickey attempt
   without a signature before the one with it, for both clients.
 
-The rekey rows' `--test-auth-none` login (R-bw01-3) is replaced by publickey
+The rekey rows' `--test-auth-none` login (the rekey rows' login, notes/the-transport.md) is replaced by publickey
 and the option is removed.
 
 ### Keys
@@ -157,7 +157,7 @@ and the option is removed.
 
 ### The CLI, and the argv shapes den uses
 
-den's ssh transport (`src/transport/ssh.lu`, vc16) starts `ssh` through
+den's ssh transport (`src/transport/ssh.lu`) starts `ssh` through
 PATH with stdin and stdout as pipes, stderr inherited, `GIT_PROTOCOL=version=2`
 in its environment, and these argv shapes:
 
@@ -279,7 +279,7 @@ and the note says so. The HMAC-SHA1 comparison of hashed names and the
 checkint comparison use `wire.ct_eq`; neither guards a secret. B1's tag check
 is unchanged.
 
-### For bw03
+### For den over burrow
 
 den finds burrow as `ssh` on PATH, with `~/.ssh/id_ed25519`,
 `~/.ssh/known_hosts` and `~/.ssh/config` under a row's `HOME`; den needs no
@@ -355,12 +355,12 @@ No ssh implementation's code or tests were read: no `.c` or `.h` file of any
 OpenSSH release, nothing of dropbear, libssh, libssh2, Go's `x/crypto/ssh`,
 paramiko, asyncssh, russh, thrussh, conch, PuTTY or wolfSSH, and no SHA-1 or
 HMAC library's source. From the signed `openssh-10.0p2.tar.gz` only the
-`PROTOCOL*` notes (bw01's extraction) and the four man pages were taken, by
+`PROTOCOL*` notes (the transport work's extraction) and the four man pages were taken, by
 name. `PROTOCOL.key` says the private key's own fields follow "the rules used
 for SSH agent"; `PROTOCOL.agent` points at an Internet-Draft for those, which
 is not on the reading list and was not read: the layout was measured from
 the pinned `ssh-keygen`'s files (by lengths and comparisons; no key byte was
-printed) and is held to RFC 8032 (R-bw02-1). wolf-std's `sha2` was read, as
+printed) and is held to RFC 8032 (the private key's fields, below). wolf-std's `sha2` was read, as
 the organisation's own code the clean room allows, for wolf's 32-bit word
 idioms; its `hmac256` is RFC 2104's formula. Python's `hashlib` and `hmac`
 were used as black boxes in tools (to cross-check the copied NIST vectors and
@@ -464,7 +464,7 @@ is given:
 | DISCONNECT 11 `disconnected by user` | hit (`sshd` logs it for burrow) |
 | `ssh` exits 255 on a keyword it lacks and takes the ones burrow lacks | hit (`cli-unknown-keyword`, `cli-unsupported-keyword`) |
 | (not predicted) | `-l` wins over `user@host` in the pinned `ssh`; burrow followed (`cli-user-precedence`) |
-| (not predicted) | the pinned `ssh` ends its log lines in CR LF; burrow's end in LF, and the rows compare lines (R-bw02-2) |
+| (not predicted) | the pinned `ssh` ends its log lines in CR LF; burrow's end in LF, and the rows compare lines (the message shapes, below) |
 | (not predicted) | OpenSSH 10's per-source penalties refuse 127.0.0.1 after a few failed logins; the rows' `sshd` sets `PerSourcePenalties no` |
 | `--no-strict-kex`, once removed, is `option_unknown` before any connection | hit (`no-strict-kex-refused`: exit 255, `sshd` logs no connection) |
 | the pinned `sshd` answers a PING between SERVICE_ACCEPT and the login | **miss**: it answers nothing there, so burrow under `--test-preauth` refuses `timeout` and never logs in; `test-preauth-inert` holds that (no login in burrow's output or `sshd`'s log) |
@@ -508,35 +508,35 @@ check-word comparisons use `wire.ct_eq`, though neither guards a secret.
 
 **Rulings.**
 
-- **R-bw02-1, the private key's fields.** (a) Measure them from the pinned
+- **The private key's fields.** (a) Measure them from the pinned
   `ssh-keygen`'s files and hold them to RFC 8032 (implemented); (b) admit the
   agent Internet-Draft `PROTOCOL.agent` points at. Recommended: (a).
-- **R-bw02-2, the message shapes.** (a) Print the pinned `ssh`'s line where it
+- **The message shapes.** (a) Print the pinned `ssh`'s line where it
   has one (with the program's own name, so `ssh: …` when installed as `ssh`),
   then `burrow: <name>: <detail>`, each ending in LF (implemented; the rows
   hold the exit code and find `ssh`'s last line among burrow's); (b) burrow's
   line alone; (c) `ssh`'s byte for byte, CR LF included. Recommended: (a).
-- **R-bw02-3, `server-sig-algs` without `ssh-ed25519`.** (a) Refuse by name
+- **`server-sig-algs` without `ssh-ed25519`.** (a) Refuse by name
   before any request (implemented: RFC 8308 §3.1 warns of penalties for
   trial); (b) try anyway, as the pinned `ssh` does. Recommended: (a).
-- **R-bw02-4, the home directory.** (a) `$HOME` for `~/.ssh` (implemented:
+- **The home directory.** (a) `$HOME` for `~/.ssh` (implemented:
   PAX has no passwd database, and den's rows set `HOME`); (b) the passwd
   entry, as OpenSSH documents for itself. Recommended: (a).
-- **R-bw02-5, keywords burrow lacks.** (a) Refused by name in a block that
+- **Keywords burrow lacks.** (a) Refused by name in a block that
   applies, unread in one that does not, and a keyword `ssh_config(5)` does
   not list refused anywhere, as `ssh` refuses it (implemented); (b) refused
   anywhere. Recommended: (a), so one unrelated `Host` block does not stop
   burrow.
-- **R-bw02-6, waiting on a socket and stdin.** wolf-std has no one wait over
+- **Waiting on a socket and stdin.** wolf-std has no one wait over
   both at the pin (`net.wait` takes the network table's handles,
   `signal.wait_fds` files). (a) Alternate 5 ms waits when idle (implemented:
   input waits at most 5 ms, the socket not at all once ready); (b) a task
   per direction. Recommended: (a) now, and a wolf-std issue for one wait.
-- **R-bw02-7, plain `publickey`.** (a) Sign with `publickey` (implemented);
+- **Plain `publickey`.** (a) Sign with `publickey` (implemented);
   (b) `publickey-hostbound-v00@openssh.com`, as the pinned `ssh` does.
   Recommended: (a): the binding serves agent restrictions, and burrow has no
   agent.
-- **R-bw02-8, the test options**, answered after review. B1's
+- **The test options**, answered after review. B1's
   `--no-strict-kex` waived strict kex in the release binary: it weakened a
   security property, and wolf 0.2.37 cannot compile it out of one tier
   alone. So it left burrow's command line on every tier (`839b08c`). It is
@@ -552,18 +552,18 @@ check-word comparisons use `wire.ct_eq`, though neither guards a secret.
   needs a release-only gate for a hook that does weaken something files it
   then, with that hook as its case.
 
-Review accepted all ten: R-bw02-1 to 7, 9 and 10 as recommended, and R-bw02-8
+Review accepted all ten: every one but the test options as recommended, and the test options
 as answered.
-- **R-bw02-9, `@revoked`.** A `@revoked` line holding the presented key
+- **`@revoked`.** A `@revoked` line holding the presented key
   refuses whatever its host patterns (B1's behaviour, kept). Recommended:
   keep; it is stricter than matching hosts first.
-- **R-bw02-10, no command.** Refused (`shell_unsupported`), where the pinned
+- **No command.** Refused (`shell_unsupported`), where the pinned
   `ssh` starts a shell. Recommended: keep until a lane adds a pty session for
   people on PAX.
 
 **Issues to file** (for the orchestrator; none filed here):
 
-- wolf-std: one wait over sockets and files together (R-bw02-6).
+- wolf-std: one wait over sockets and files together (waiting on a socket and stdin, above).
 - wolf-std: constant-time Ed25519 signing (the scalar multiplication's
   bit-gated add; std records it as an obligation already).
 - wolf-std#131 (SHA-1): when it lands, `src/sha1` goes.
@@ -577,7 +577,7 @@ as answered.
   When the read is in another module, the trap's site also names the entry
   file, at a line past its end.
 
-## For bw03
+## For den over burrow
 
 **What den's ssh rows need.** den starts `ssh` through PATH, so burrow goes
 on PATH under the name `ssh` (a link: its messages then say `ssh:` as the
@@ -592,7 +592,7 @@ server must `AcceptEnv GIT_PROTOCOL`. The exact argv is in the prediction
 above and in `cli-den-argv`, which runs it through burrow-as-`ssh` against
 the pinned `sshd` and compares with the pinned `ssh`.
 
-**A draft of bw03 (B4: den over burrow).**
+**A draft of den over burrow (B4).**
 
 1. The prediction: den's ssh rows through burrow, and what changes.
 2. den's ssh-interop leg pointed at burrow against the pinned `sshd` in

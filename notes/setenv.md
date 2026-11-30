@@ -1,4 +1,4 @@
-# px116 — burrowd: `SetEnv`, the system's variables in every session
+# burrowd: `SetEnv`, the system's variables in every session
 
 On PAX a command run over ssh gets burrowd's bare environment (`HOME`, `USER`, `LOGNAME`, `PATH`, `MAIL`, `SHELL`,
 `SSH_CONNECTION`), while the console's shell also has what `/etc/shrc` exports: `WOLF_STD`, `LUPIN_STD` and
@@ -92,7 +92,7 @@ Development takes on the Linux build host, block B (six CPUs), the pinned contai
 final gauntlet and the plant are the PR's records.
 
 The takes ran on the branch before its rebase onto trunk `2bc47ba` (CI's fetches through `ci/fetch-retry`, which
-touches no file of this change); that branch is kept as `px116`. The same commits after the rebase: the
+touches no file of this change); that branch is kept on the remote. The same commits after the rebase: the
 prediction `6ae87e5` is `ed38bfd`, the rows tip `18f7de7` is `256bc21`, `1c48ad7` is `f43adcc`, the code's head
 `e09e563` is `e8e5892`, `3e7da5d` is `7929f43` and `6bf04f7` is `05833fd`.
 

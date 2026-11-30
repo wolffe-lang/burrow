@@ -1,4 +1,4 @@
-# tl38 — remote fetches that do not red a run
+# Remote fetches that do not red a run
 
 Three red runs this month had nothing wrong in burrow. Each was a remote archive misbehaving under the Linux
 job's image build:
@@ -79,7 +79,7 @@ Written 2026-11-10 at 20:57Z, before any change, on trunk `9c647a2`.
 
 ### The plant, and the green
 
-- **The plant**, `tl38-plant-503`, off the line: the wolf archive's URL in `tools/fetch-toolchain` pointed at a
+- **The plant**, its own branch, off the line: the wolf archive's URL in `tools/fetch-toolchain` pointed at a
   server inside the job's container that answers every request with 503, and the cached `.wolf-bin` removed so the
   fetch happens. Dispatched with `jobs=linux`, the smallest run that holds it. Predicted: four `try N of 5 failed
   (HTTP 503); again in S s` lines with S = 5, 15, 45, 120, then
@@ -165,7 +165,7 @@ Every network fetch in burrow's CI and container files, before this pass (where,
 
 ### The plant, red by name
 
-`tl38-plant-503` at `76b1b8a` (one commit on `78b2828`: the wolf archive's URL pointed at a server in the container
+The plant at `76b1b8a` (one commit on `78b2828`: the wolf archive's URL pointed at a server in the container
 that answers 503, the stage's stamp removed), dispatched with `jobs=linux`: run 42901662180, `tier partial` red, the
 Linux job (130129008209) red at its stage step, exit 3, 186 s after the step began (21:07:13Z to 21:10:19Z), and
 every row step after it skipped. The step's log, as printed:
