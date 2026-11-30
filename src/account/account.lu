@@ -132,6 +132,7 @@ pub fn local(
 }
 
 fn scan(text: List[byte], uid: int, name: str) -> Account ! refuse.Refusal {
+    var last = Account { found: false, name: "", home: "" }
     var start = 0
     while start < text.len {
         var end = start
@@ -142,11 +143,11 @@ fn scan(text: List[byte], uid: int, name: str) -> Account ! refuse.Refusal {
             return account_malformed
         }
         if mine(text, start, end, uid, name) {
-            return strict(text, start, end)?
+            last = strict(text, start, end)?
         }
         start = end + 1
     }
-    Account { found: false, name: "", home: "" }
+    last
 }
 
 // Whether text[start..end] is the line asked for: by name when `name` is
