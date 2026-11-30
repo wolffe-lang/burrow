@@ -1020,14 +1020,6 @@ pub fn finish(mut s: Settings, home: str, user: str, passwd: List[byte]) {
     if s.user == "" {
         s.user = user
     }
-    if s.user == "" {
-        refuse_as(
-            mut s,
-            "account_unknown",
-            "",
-            "no user name: give one (-l or user@), or set USER (this uid has no line in /etc/passwd)",
-        )
-    }
     if s.port == 0 {
         s.port = 22
     }
