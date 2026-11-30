@@ -1,5 +1,13 @@
 ## Unreleased
 
+- The version check (`tools/check-version`, with its self-test) runs in the
+  linux job, as it runs in `tools/gate`. No workflow ran it, so a version
+  literal added to a hostile-client row on 2026-11-29 passed CI while
+  `tools/gate` stopped at its version step. That row now builds burrow's
+  identification string from the manifest's version; the bytes it sends are
+  unchanged. A second version literal in the sources or the tools now turns
+  the linux job red.
+
 - No tracked file or path names an internal work-item id (burrow#36). The
   notes have plain topic names, and comments, docstrings, row fixtures and the
   notes' prose say what an id stood for. `tools/check-public-text` now reads
