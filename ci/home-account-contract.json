@@ -117,6 +117,12 @@
       "before": "the repair",
       "where": "rows, red_first, plants",
       "now": "Two existing rows read ~/.ssh/config from the scratch HOME, and change with this unit. cli-den-argv and cli-config (tools/check-session) now write their config in the account's home (/root/.ssh/config), claimed absent before the row and removed after, where the pinned ssh reads it too. Both are red at the baseline, which reads HOME, and are committed and seen red before the repair. Plant 1 (the home from HOME again) and plant 5 (the default config from HOME) also redden cli-den-argv and cli-config. Every other red set is as frozen. No other row reads a default file from HOME: check-den, check-live and check-github already install their files in the account's home and set HOME to it; check-transport, check-hostile, check-server and check-server-hostile pass -F none, -i and UserKnownHostsFile; and check-server-local runs on macOS, where the account has no passwd line and HOME is kept."
+    },
+    {
+      "date": "2026-11-30",
+      "before": "any plant",
+      "where": "plants (the empty user name)",
+      "now": "Plant 7 (an empty user name sent again) reddens account-unknown-refused v2 alone, not v1. With HOME unset as well, v1 is refused as account_unknown by the account step (no line, no absolute HOME) before the user name is looked at. Every other red set is as amended."
     }
   ],
   "corrections": [
