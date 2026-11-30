@@ -1,13 +1,13 @@
-# bw01 (2026-11-05): wolf release 435500500 and lupin release 433110898,
+# 2026-11-05: wolf release 435500500 and lupin release 433110898,
 # read twice from the release API, agreeing on asset ids and digests.
 # Whole release archives, including libwolf_rt.a. The std pin was the
 # commit the wolf 0.2.37 archive bundles (its std/STD-REV, 5b3a5994)
-# until px112 (2026-11-09) moved it to wolf-std trunk 2411d868, sc80's
+# until the password work (2026-11-09) moved it to wolf-std trunk 2411d868, sc80's
 # merge, for std.x.crypto.passwd and std.x.crypto.scrypt (burrowd's
 # password check). No wolf release bundles them yet; tools/fetch-toolchain
 # stages the std at this pin either way.
 
-# bw06 (2026-11-11): wolf release 441434977 (v0.2.39, tag commit 3fc86f77)
+# 2026-11-11: wolf release 441434977 (v0.2.39, tag commit 3fc86f77)
 # and lupin release 441174610 (v0.1.61), read twice from the release API,
 # agreeing on asset ids and digests. The std pin was wolf-std's sc81 head
 # 5263a1fc (wolf-std#143) for process.lead_session and term's

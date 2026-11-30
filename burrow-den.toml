@@ -1,6 +1,6 @@
-# den, the consumer B4 runs over burrow (bw03, 2026-11-06): its trunk
+# den, the consumer B4 runs over burrow (pinned 2026-11-06): its trunk
 # after den#65, which sends a plain ssh program word bare, as git does
-# (R-bw03-7; the lane began at ef0bb0c), cloned from GitHub, built by its
+# (den's command form for GitHub; first pinned at ef0bb0c), cloned from GitHub, built by its
 # own tools at its own toolchain pin (its wolf-toolchain.toml at this rev),
 # never edited.
 [den]
