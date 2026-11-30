@@ -1,0 +1,246 @@
+//! member: true
+//!
+//! burrow.account — the account burrow runs as, from the password
+//! database, as the pinned `ssh` takes it: `~` and the local user name come
+//! from the passwd line for the real uid, not from HOME, USER or LOGNAME
+//! (measured; ci/home-account-contract.json).
+//!
+//! **Read bounded, parsed strictly.** /etc/passwd is read once, at most
+//! `passwd_cap()` bytes, else refused (`account_malformed`), never cut
+//! short. The uid's line is the first whose third field is that uid, as
+//! the pinned `ssh` takes it. Blank lines, `#` comments, `+`/`-` lines,
+//! and lines too short to hold a uid or whose third field is not a decimal
+//! id are passed over, since they cannot be the uid's. The uid's line must:
+//! - be at most `line_cap()` bytes, valid UTF-8;
+//! - have exactly seven `:` fields;
+//! - have a name without spaces or control characters, and a decimal gid;
+//! - have a home that starts with `/` and holds no control character.
+//!
+//! A line over the cap before it refuses too. Anything else refuses as
+//! `account_malformed`: there is no fallback to HOME then, no field is cut
+//! short, and no other line is taken. This is stricter than the pinned
+//! `ssh`, which takes six fields, an empty or relative home and a long
+//! line (measured).
+//!
+//! **No line** (`found` false): macOS keeps its ordinary accounts in its
+//! directory service, which this file cannot see until wolf has a host
+//! account lookup (wolf-std#68). With no line, `local` keeps HOME, which
+//! must be absolute, and USER, else LOGNAME. The pinned `ssh` refuses
+//! there; this is a stated difference.
+//!
+//! Nothing here prints a passwd line: refusals are tags, and the caller's
+//! sentences name the file and the uid.
+
+use std.fs
+use refuse
+
+/// An account: its login name and home directory. `found` is false when
+/// passwd has no line for it.
+pub struct Account {
+    found: bool,
+    name: str,
+    home: str,
+}
+
+/// The most bytes of /etc/passwd burrow reads: 4 MiB.
+pub fn passwd_cap() -> int {
+    4194304
+}
+
+/// The longest passwd line burrow takes, its newline not counted.
+pub fn line_cap() -> int {
+    4096
+}
+
+/// Whether a file of `n` bytes is within `passwd_cap()`.
+pub fn within_cap(n: int) -> bool {
+    n <= passwd_cap()
+}
+
+/// The bytes of the passwd file at `path`: empty when there is none,
+/// `account_malformed` when it cannot be read whole or is over the cap.
+pub fn read(path: str) -> List[byte] ! refuse.Refusal {
+    if !fs.exists(path) {
+        return List[byte]()
+    }
+    var f = fs.open(path) else { return account_malformed }
+    var out = List[byte]()
+    var done = false
+    var bad = false
+    while !done {
+        var why = ""
+        let chunk = fs.read_chunk(mut f, 65536) else |e| {
+            why = "{e}"
+            List[byte]()
+        }
+        if why != "" && why != "eof" {
+            bad = true
+            done = true
+        } else if chunk.len == 0 {
+            done = true
+        } else {
+            for b in chunk {
+                (mut out).push(b)
+            }
+            if !within_cap(out.len) {
+                bad = true
+                done = true
+            }
+        }
+    }
+    fs.close(take f) else {}
+    if bad {
+        return account_malformed
+    }
+    out
+}
+
+/// The account whose uid is `uid`: the first line for it, held to the
+/// rules above.
+pub fn by_uid(text: List[byte], uid: int) -> Account ! refuse.Refusal {
+    scan(text, uid, "")?
+}
+
+/// The account named `name` (for `~name/`): the first line with that
+/// name, held to the same rules.
+pub fn by_name(text: List[byte], name: str) -> Account ! refuse.Refusal {
+    if name == "" {
+        return Account { found: false, name: "", home: "" }
+    }
+    scan(text, -1, name)?
+}
+
+/// burrow's own account: the uid's line when there is one; else HOME
+/// (which must start with `/`, else `account_unknown`) and USER, else
+/// LOGNAME, `found` false. The name may then be empty: the caller refuses
+/// only when it needs one.
+pub fn local(
+    text: List[byte],
+    uid: int,
+    home: str,
+    user: str,
+    logname: str,
+) -> Account ! refuse.Refusal {
+    let a = by_uid(text, uid)?
+    if a.found {
+        return a
+    }
+    if !home.starts_with("/") {
+        return account_unknown
+    }
+    Account { found: false, name: if user != "" then user else logname, home: home }
+}
+
+fn scan(text: List[byte], uid: int, name: str) -> Account ! refuse.Refusal {
+    var start = 0
+    while start < text.len {
+        var end = start
+        while end < text.len && text[end] as int != 10 {
+            end += 1
+        }
+        if end - start > line_cap() {
+            return account_malformed
+        }
+        if mine(text, start, end, uid, name) {
+            return strict(text, start, end)?
+        }
+        start = end + 1
+    }
+    Account { found: false, name: "", home: "" }
+}
+
+// Whether text[start..end] is the line asked for: by name when `name` is
+// set, else by uid.
+fn mine(t: List[byte], start: int, end: int, uid: int, name: str) -> bool {
+    if end == start {
+        return false
+    }
+    let c0 = t[start] as int
+    if c0 == 35 || c0 == 43 || c0 == 45 {
+        return false
+    }
+    var c1 = -1
+    var c2 = -1
+    var c3 = -1
+    var i = start
+    while i < end {
+        if t[i] as int == 58 {
+            if c1 < 0 {
+                c1 = i
+            } else if c2 < 0 {
+                c2 = i
+            } else if c3 < 0 {
+                c3 = i
+            }
+        }
+        i += 1
+    }
+    if name != "" {
+        let want = name.bytes()
+        let stop = if c1 < 0 then end else c1
+        if stop - start != want.len {
+            return false
+        }
+        var j = 0
+        while j < want.len {
+            if t[start + j] as int != want[j] as int {
+                return false
+            }
+            j += 1
+        }
+        return true
+    }
+    if c2 < 0 {
+        return false
+    }
+    let stop = if c3 < 0 then end else c3
+    decimal(t, c2 + 1, stop) == uid
+}
+
+// A decimal id in t[a..b] (1 to 10 digits, at most 4294967294), or -1.
+fn decimal(t: List[byte], a: int, b: int) -> int {
+    if b - a < 1 || b - a > 10 {
+        return -1
+    }
+    var v: int = 0
+    var i = a
+    while i < b {
+        let c = t[i] as int
+        if c < 48 || c > 57 {
+            return -1
+        }
+        v = v * 10 + (c - 48)
+        i += 1
+    }
+    if v > 4294967294 {
+        return -1
+    }
+    v
+}
+
+fn strict(t: List[byte], start: int, end: int) -> Account ! refuse.Refusal {
+    let line = str_from_utf8(t[start..end]) else { return account_malformed }
+    let f = line.split(":")
+    if f.len != 7 || f[0].len == 0 || !plain(f[0], false) {
+        return account_malformed
+    }
+    let g = f[3].bytes()
+    if decimal(g, 0, g.len) < 0 {
+        return account_malformed
+    }
+    if !f[5].starts_with("/") || !plain(f[5], true) {
+        return account_malformed
+    }
+    Account { found: true, name: f[0], home: f[5] }
+}
+
+// No control character, and no space unless `spaces`.
+fn plain(s: str, spaces: bool) -> bool {
+    for b in s.bytes() {
+        let c = b as int
+        if c < 32 || c == 127 || c == 32 && !spaces {
+            return false
+        }
+    }
+    true
+}
