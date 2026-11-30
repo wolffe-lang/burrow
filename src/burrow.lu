@@ -378,7 +378,10 @@ fn main() -> int {
             )
         }
         home = a.home
-        user = a.name
+        user = env.get("USER") else ""
+        if user == "" {
+            user = env.get("LOGNAME") else ""
+        }
     }
     if s.refusal == "" {
         let file = if s.config_file != "" then s.config_file else home + "/.ssh/config"
