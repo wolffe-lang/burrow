@@ -13,6 +13,9 @@
 #               ci/fetch-retry's rows
 #   vectors     tools/vectorgen.py regenerates src/kexvec, tools/nistvec.py src/sha1vec,
 #               byte for byte
+#   rekey-trace tools/check-rekey-trace.py: the trace hooks, the client and
+#               transport sources held to their pins outside trace lines, the
+#               trace gate and the schema
 #   version     tools/check-version: the manifest, the version function and the
 #               literals agree (and its own plants)
 #   public-text tools/check-public-text: no internal work-item id in README,
@@ -73,7 +76,7 @@
 #               2x and its wall time reported (a perf step)
 set -u
 cd "$(dirname "$0")/.." || exit 1
-ALL="toolchain oracle planner vectors version public-text fmt build version-printed release-dry unit transport transport-release crossing crossing-release session session-release hostile hostile-release server server-release server-hostile server-hostile-release server-git den-pin den den-release live-self-test github live static measure measure-server measure-den"
+ALL="toolchain oracle planner vectors rekey-trace version public-text fmt build version-printed release-dry unit transport transport-release crossing crossing-release session session-release hostile hostile-release server server-release server-hostile server-hostile-release server-git den-pin den den-release live-self-test github live static measure measure-server measure-den"
 STEPS=${*:-$ALL}
 
 gauntlet_step() {
@@ -92,6 +95,7 @@ run() {
     oracle) tools/in-container tools/fetch-oracle ;;
     planner) tools/in-container sh -c 'python3 -I ci/tiers-test.py && python3 -I ci/local-gate-test.py && python3 -I ci/fetch-retry-test.py' ;;
     vectors) tools/in-container sh -c 'python3 -I tools/vectorgen.py --check src/kexvec/kexvec.lu && python3 -I tools/nistvec.py --check ci/vectors/nist-sha1.rsp src/sha1vec/sha1vec.lu' ;;
+    rekey-trace) tools/in-container python3 -I tools/check-rekey-trace.py ;;
     version) tools/in-container sh -c 'python3 -I tools/check-version --self-test && python3 -I tools/check-version' ;;
     fmt) tools/in-container tools/check-fmt ;;
     build) tools/in-container tools/build --all ;;

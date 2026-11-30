@@ -319,7 +319,10 @@ under `target/tests/`.
 `END … exit=N`, stopping at the first that fails: the toolchain and oracle
 digests, the CI planner's tests, the vectors (`tools/vectorgen.py`
 regenerates `src/kexvec` byte for byte from the RFCs, `tools/nistvec.py`
-`src/sha1vec` from NIST's vectors), that the documents name no internal
+`src/sha1vec` from NIST's vectors), the rekey trace guard
+(`tools/check-rekey-trace.py`: the client and transport sources held to their
+pins outside the trace lines, so a change to either moves its pin in the same
+change), that the documents name no internal
 work-item id (`tools/check-public-text`), formatting, both compiler tiers, the
 version each program prints, the release path's dry run
 (`tools/check-release --dry`, below), the unit rows, the transport, session and hostile-peer rows on both tiers, the
