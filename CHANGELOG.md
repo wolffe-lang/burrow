@@ -1,5 +1,12 @@
 ## Unreleased
 
+- The rekey trace guard (`tools/check-rekey-trace.py`) runs in the linux job
+  and in `tools/gate` (burrow#77). It holds the client and transport sources,
+  without their trace lines, to pinned digests. Three changes to the client
+  had passed it unseen, since nothing ran it on its own; its pin now matches
+  the current client. A change to either source outside its trace lines
+  moves the pin in the same change, and the failure names both digests.
+
 - Live no-pty TERM is witnessed by a test-only native probe through both
   burrow and the system ssh client (burrow#46). TERM is self-raised by the
   probe only after it reads the 0x03 byte the client forwarded; it signals no
