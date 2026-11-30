@@ -10,7 +10,7 @@
 //
 // `-V` prints `burrow_<version>, burrow (wolf)` on stderr and exits 0, before
 // any file is read or connection made; the version is src/version's, the one
-// the identification string and `burrowd -V` carry.
+// the identification string and `burrowd -V` both carry.
 //
 // It is the command line den's ssh transport passes (src/config). The exit
 // status is the remote command's (or shell's), or 255 for every refusal, as
