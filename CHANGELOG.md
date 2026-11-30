@@ -1,5 +1,13 @@
 ## Unreleased
 
+- No tracked file or path names an internal work-item id (burrow#36). The
+  notes have plain topic names, and comments, docstrings, row fixtures and the
+  notes' prose say what an id stood for. `tools/check-public-text` now reads
+  every tracked file: every file is held to the internal families its header
+  names, and Markdown also to the broad shape it held the documents to.
+  Recorded transcripts are kept byte for byte and passed over by path. No
+  behaviour changes: burrow's binaries are byte-identical.
+
 - The rekey trace guard (`tools/check-rekey-trace.py`) runs in the linux job
   and in `tools/gate` (burrow#77). It holds the client and transport sources,
   without their trace lines, to pinned digests. Three changes to the client
