@@ -1,27 +1,47 @@
 #!/usr/bin/env python3
-"""check-public-text — no internal work-item id in burrow's public documents.
+"""check-public-text — no internal work-item id in burrow's public text.
 
     python3 -I tools/check-public-text
     python3 -I tools/check-public-text --self-test
 
-Reads README.md, CHANGELOG.md and every *.md under docs/, outside fenced code blocks, for a token shaped like an
-internal work-item id: at a word start, one to three lowercase letters, then digits, then at most one lowercase
-letter (ID below). A match passes only when it is
+Reads every file git tracks (`git ls-files`) as UTF-8 text, and each file's path. A file holding a NUL byte or
+bytes that are not UTF-8 is not text: it is passed over, and counted on the PASS line.
 
-  - a name below (ALLOWED): a hash or cipher, a curve, a platform, a protocol version;
+Every file, and every path, is read for an id of an internal family (FAMILIES below): a family's letters, then
+digits, then at most one lowercase letter (for a family `xy`: `xy04`, `xy04b`); and a decision id, `R-`, a
+family's letters and digits, `-` and digits (`R-xy04-2`). Markdown's fenced blocks and code spans are read too.
+Code is held to the families only, not to the broad shape below, which matches ordinary identifiers (`u32`, `kh2`,
+`c2s`) on more than a thousand lines. A new family is one more entry in FAMILIES; the self-test then requires its
+ids to fail, in code and in Markdown.
+
+Markdown (*.md) is also read, outside fenced code blocks, for any token shaped like a work-item id: at a word
+start, one to three lowercase letters, then digits, then at most one lowercase letter (ID below). Such a token
+passes only when it is
+
+  - a name below (ALLOWED): a hash or cipher, a curve, a platform, a protocol or encoding name, a version, a type,
+    a terminal, or a token of a quoted command or code example;
   - a commit hash: seven to forty hex digits;
-  - inside a backticked path listed below (PATHS): another repository's file, which burrow cannot rename, or one
-    of burrow's own files under notes/ until their rename (burrow#36).
+  - inside a backticked path listed below (PATHS): another repository's file, which burrow cannot rename.
 
-Anything else is `FAIL public-text FILE:LINE TOKEN` at column 0; the row's exit is 1 when any line fails.
---self-test holds the scan to text of its own: ids it must catch, each allowed token and path it must pass.
+Recorded transcripts (TRANSCRIPTS below) are evidence, kept byte for byte: they are passed over by path, with the
+reason, and their paths are still read.
+
+Anything else is `FAIL public-text FILE:LINE TOKEN` at column 0, line 0 for the path itself; the row's exit is 1
+when any line fails. --self-test holds the scan to text of its own: ids it must catch, each allowed token, path and
+transcript it must pass, and each family's ids.
 """
 import argparse
 import pathlib
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# The internal families: this repository's units, PAX's and the shared planner's work items.
+FAMILIES = ("bw", "px", "tl")
+_FAM = "|".join(FAMILIES)
+FAMILY = re.compile(r"\b(?:" + _FAM + r")[0-9]+[a-z]?\b|\bR-(?:" + _FAM + r")[0-9]+[a-z]?-[0-9]+\b")
 ID = re.compile(r"\b[a-z]{1,3}[0-9]+[a-z]?\b")
 HEX = re.compile(r"[0-9a-f]{7,40}")
 ALLOWED = {
@@ -31,80 +51,150 @@ ALLOWED = {
     "x86", "arm64", "i7",  # platforms and processors
     "x11", "tcp4", "tcp6", "ipv4", "ipv6", "utf8",  # protocol and encoding names
     "v0", "v1", "v2", "v00",  # protocol versions (kex-strict-s-v00@openssh.com)
+    "v4",  # action versions (actions/checkout@v4)
+    "i32", "u64",  # integer types
+    "vt100",  # a terminal type (TERM=vt100)
+    "tx1", "h1",  # od's format (`od -An -tx1`) and a field in a code example (`s.h1`)
 }
 PATHS = {
     # Other repositories' files, named as they are there.
     "notes/vc16-the-wire-porcelain.md": "den's",
     "notes/vc22-the-smart-http-transport.md": "den's",
     "docs/sc81-sessions-and-ptys.md": "wolf-std's",
-    # burrow's own, renamed with the rest of notes/ (burrow#36).
-    "notes/bw04-the-server.md": "burrow's, until burrow#36",
-    "notes/bw06/probe/sshd_pty.py": "burrow's, until burrow#36",
-    "notes/bw06/evidence/linux-probes.log": "burrow's, until burrow#36",
+    "tests/mpx5-burrowd": "PAX's",
+}
+TRANSCRIPTS = {
+    # Each is a run's output as it was recorded; its header names the work it was taken for.
+    "notes/bw06/evidence/linux-probes.log": "the terminal probes' output, linux",
+    "notes/bw06/evidence/macos-probe.log": "the terminal probe's output, macOS",
+    "notes/bw06/evidence/phase2a-takes.log": "development takes of the terminal rows",
+    "notes/bw06/evidence/phase2b-takes.log": "development takes of the terminal rows",
+    "notes/bw07/takes.log": "development takes of the signal rows",
 }
 SPAN = re.compile(r"`[^`\n]*`")
 
 
-def files(root):
-    out = [root / "README.md", root / "CHANGELOG.md"]
-    out += sorted((root / "docs").glob("**/*.md"))
-    return [p for p in out if p.is_file()]
+def tracked(root):
+    """Every path git tracks under root, sorted."""
+    r = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(root), "ls-files", "-z"], capture_output=True)
+    if r.returncode != 0:
+        raise SystemExit("FAIL public-text setup git ls-files: " + r.stderr.decode("utf-8", "replace").strip())
+    return sorted(p.decode("utf-8") for p in r.stdout.split(b"\0") if p)
+
+
+def text_of(data):
+    """The bytes as text, or None when they are not text (a NUL byte, or not UTF-8)."""
+    if b"\0" in data:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def families(name, n, line):
+    """Each family id in one line, as (name, n, token), and the spans they cover."""
+    ms = list(FAMILY.finditer(line))
+    return [(name, n, m.group()) for m in ms], [(m.start(), m.end()) for m in ms]
 
 
 def scan(name, text):
-    """Each failing (name, line number, token) in one document's text."""
+    """Each failing (name, line number, token) in one file's text; Markdown when name ends in .md."""
     fails = []
+    markdown = name.endswith(".md")
     fenced = False
     for n, line in enumerate(text.splitlines(), 1):
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
-        exempt = []
-        for m in SPAN.finditer(line):
-            if m.group()[1:-1] in PATHS:
-                exempt.append((m.start(), m.end()))
-        for m in ID.finditer(line):
-            tok = m.group()
-            if tok in ALLOWED or HEX.fullmatch(tok):
-                continue
-            if any(a <= m.start() < b for a, b in exempt):
-                continue
-            fails.append((name, n, tok))
+        found, covered = families(name, n, line)
+        if markdown:
+            if line.lstrip().startswith("```"):
+                fenced = not fenced
+            elif not fenced:
+                covered += [(m.start(), m.end()) for m in SPAN.finditer(line) if m.group()[1:-1] in PATHS]
+                for m in ID.finditer(line):
+                    tok = m.group()
+                    if tok in ALLOWED or HEX.fullmatch(tok) or any(a <= m.start() < b for a, b in covered):
+                        continue
+                    found.append((name, n, tok))
+        fails += found
     return fails
 
 
+def check(root, paths, transcripts=None):
+    """(fails, text files read, files passed over as not text, transcripts passed over)."""
+    transcripts = TRANSCRIPTS if transcripts is None else transcripts
+    fails, read, other, kept = [], 0, 0, 0
+    for p in paths:
+        fails += families(p, 0, p)[0]
+        if p in transcripts:
+            kept += 1
+            continue
+        text = text_of((root / p).read_bytes())
+        if text is None:
+            other += 1
+            continue
+        read += 1
+        fails += scan(p, text)
+    return fails, read, other, kept
+
+
 def self_test():
-    must_fail = ["the bw06 probes", "as px112 read it", "(sc81)", "s290's note", "t16a", "## wr14: a heading",
-                 "`notes/bw07/takes.log`", "`docs/xy12-other.md`"]
+    caught = passed = 0
+    a, b, c = FAMILIES[0], FAMILIES[1], FAMILIES[2]
+    must_fail = ["the " + a + "06 probes", "as " + b + "112 read it", "(sc81)", "s290's note", "t16a",
+                 "## wr14: a heading", "`notes/" + a + "07/takes.log`", "`docs/xy12-other.md`",
+                 "```\n" + a + "06 inside a fence\n```", "`" + c + "38`"]
     for t in must_fail:
-        assert scan("t", t), f"not caught: {t!r}"
+        assert scan("t.md", t), f"not caught in Markdown: {t!r}"
+        caught += 1
+    for fam in FAMILIES:
+        for t in (fam + "12", fam + "3b", "R-" + fam + "4-5", "// see " + fam + "7"):
+            assert len(scan("t.lu", t)) == 1, f"family {fam}: not caught once in code: {t!r}: {scan('t.lu', t)}"
+            assert len(scan("t.md", t)) == 1, f"family {fam}: not caught once in Markdown: {t!r}: {scan('t.md', t)}"
+            caught += 2
     must_pass = [" ".join(sorted(ALLOWED)), "commit ac2332b and e4f5e1533", "x86-64 and arm64",
                  "`kex-strict-s-v00@openssh.com`", "B4, B8 and RFC 4254", "OpenSSH_10.2p1", "aarch64",
-                 "mlkem768x25519-sha256", "```\nbw06 inside a fence\n```"]
+                 "mlkem768x25519-sha256", "```\nxy12 inside a fence\n```"]
     must_pass += [f"see `{p}`" for p in PATHS]
     for t in must_pass:
-        assert not scan("t", t), f"refused: {t!r}: {scan('t', t)}"
-    assert scan("t", "`notes/bw06/probe/sshd_pty.py` and bw06") == [("t", 1, "bw06")], "a listed path exempts only itself"
-    print("PASS public-text-self-test caught %d, passed %d" % (len(must_fail) + 1, len(must_pass)))
+        assert not scan("t.md", t), f"refused in Markdown: {t!r}: {scan('t.md', t)}"
+        passed += 1
+    for t in ("let u: u32 = h1 + kh2", "c2s s2c sc81 t16a wr14 xy12", "a" + a + "12", a, "R-" + a, "R-xy12-3"):
+        assert not scan("t.py", t), f"refused in code: {t!r}: {scan('t.py', t)}"
+        passed += 1
+    first = list(PATHS)[0]
+    assert scan("t.md", f"`{first}` and {a}06") == [("t.md", 1, a + "06")], "a listed path exempts only itself"
+    assert scan("t.md", f"`{first}` and xy12") == [("t.md", 1, "xy12")], "a listed path exempts only itself"
+    caught += 2
+    with tempfile.TemporaryDirectory() as d:
+        root = pathlib.Path(d)
+        kept_path, read_path = "notes/" + a + "06/kept.log", "notes/read.log"
+        for p in (kept_path, read_path):
+            (root / p).parent.mkdir(parents=True, exist_ok=True)
+            (root / p).write_text("run for " + b + "112\n")
+        (root / "blob").write_bytes(b"\0" + (a + "06").encode())
+        fails, read, other, kept = check(root, [kept_path, read_path, "blob"], {kept_path: "a transcript"})
+        assert sorted(fails) == sorted([(kept_path, 0, a + "06"), (read_path, 1, b + "112")]), fails
+        assert (read, other, kept) == (1, 1, 1), (read, other, kept)
+        caught += 2
+        passed += 2
+    assert text_of(b"a\0b") is None and text_of(b"\xff") is None and text_of("é".encode()) == "é"
+    print("PASS public-text-self-test caught %d, passed %d, families %s" % (caught, passed, " ".join(FAMILIES)))
 
 
 def main():
-    p = argparse.ArgumentParser(description="no internal work-item id in the public documents")
+    p = argparse.ArgumentParser(description="no internal work-item id in burrow's public text")
     p.add_argument("--self-test", action="store_true")
     a = p.parse_args()
     if a.self_test:
         self_test()
         return 0
-    fails = []
-    docs = files(ROOT)
-    for f in docs:
-        fails += scan(str(f.relative_to(ROOT)), f.read_text())
+    paths = tracked(ROOT)
+    fails, read, other, kept = check(ROOT, paths)
     for name, n, tok in fails:
         print(f"FAIL public-text {name}:{n} {tok}", flush=True)
     if not fails:
-        print(f"PASS public-text {len(docs)} documents, no internal id")
+        print(f"PASS public-text {len(paths)} tracked files, {read} read as text, no internal id "
+              f"({other} not text, {kept} transcripts passed over by path)")
     return 1 if fails else 0
 
 
