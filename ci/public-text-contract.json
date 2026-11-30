@@ -25,5 +25,13 @@
   "prediction": "The row passes at the head on every tracked text file; a family id anywhere in tracked text or paths, outside the five transcripts, reddens it by file and line; burrow's binaries are unchanged.",
   "takes": "Each plant's red set is measured once before its take. In the pinned image with --network none, 2 CPUs and 6 GiB, a scratch HOME and TMPDIR and SHELL=/bin/sh: the row red at its own commit; at the head, the row, the binaries' digests against the baseline's on both tiers, the planner's tests and every suite whose tools changed; each plant once. No retries.",
   "cost": "None at run time; the row reads about two hundred files.",
-  "unchanged": "burrow's source code and behaviour; every row's verdict; the transcripts' bytes."
+  "unchanged": "burrow's source code and behaviour; every row's verdict; the transcripts' bytes.",
+  "amendments": [
+    {
+      "date": "2026-11-30",
+      "before": "the pin files' comments change",
+      "where": "cost",
+      "now": "wolf-toolchain.toml's comments carry ids, and its digest is an input of the hosted oracle-assets cache identity (tools/oracle-assets, toolchain_pin_sha256). Changing those comments changes the cache key once: the first labelled run after it rebuilds the staged assets cold. No pinned value changes. burrow-den.toml's digest is no cache input."
+    }
+  ]
 }
