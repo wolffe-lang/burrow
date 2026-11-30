@@ -32,6 +32,12 @@
       "before": "the pin files' comments change",
       "where": "cost",
       "now": "wolf-toolchain.toml's comments carry ids, and its digest is an input of the hosted oracle-assets cache identity (tools/oracle-assets, toolchain_pin_sha256). Changing those comments changes the cache key once: the first labelled run after it rebuilds the staged assets cold. No pinned value changes. burrow-den.toml's digest is no cache input."
+    },
+    {
+      "date": "2026-11-30",
+      "before": "any take",
+      "where": "baseline, red_first, repair, plants",
+      "now": "The change is stacked on burrow#78's head 7b3f6c5c39673500569bcfac7bf795a283cb7564, which puts the rekey trace guard in the linux job; its baseline moves there from 8193399. The row's red-first commit is b7db52b after the rebase. src/transport/transport.lu's comments change, so the change also moves the guard's transport pin, keeping the digest before it, as that guard's rule asks; src/burrow.lu is unchanged. P1's id goes into a comment of a source the guard does not pin (src/sconfig/sconfig.lu), so its red set stays the row alone."
     }
   ]
 }
