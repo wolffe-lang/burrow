@@ -1639,17 +1639,23 @@ def den_argv(s, dest, cmd):
 @row
 def cli_den_argv():
     """den's argv, its quoting and its environment; identity and known_hosts
-    from ~/.ssh/config, as den passes neither."""
+    from ~/.ssh/config, as den passes neither. The config is in the account's
+    home, where the pinned ssh reads it (ci/home-account-contract.json)."""
     d = run_dir("cli-den-argv")
-    with session_server(d) as s:
-        kh = known(d, s)
-        cfg = d / "home" / ".ssh" / "config"
-        cfg.parent.mkdir(mode=0o700)
-        cfg.write_text(f"Host 127.0.0.1\n    IdentityFile {d / 'id_user'}\n    UserKnownHostsFile {kh}\n")
-        cmd = ["'printf'", "'%s:%s'", "'a b'\\''c'", '"$GIT_PROTOCOL"']
-        env = envfor(d, {"GIT_PROTOCOL": "version=2"})
-        rb = proc([str(as_ssh(d))] + den_argv(s, f"{USER}@127.0.0.1", cmd), env=env)
-        rs = proc([SSH, "-F", str(cfg)] + den_argv(s, f"{USER}@127.0.0.1", cmd), env=env)
+    rig = HomeRig(d)
+    try:
+        rig.mkdir(rig.root / ".ssh")
+        cfg = rig.root / ".ssh" / "config"
+        rig.claim(cfg)
+        with session_server(d) as s:
+            kh = known(d, s)
+            cfg.write_text(f"Host 127.0.0.1\n    IdentityFile {d / 'id_user'}\n    UserKnownHostsFile {kh}\n")
+            cmd = ["'printf'", "'%s:%s'", "'a b'\\''c'", '"$GIT_PROTOCOL"']
+            env = envfor(d, {"GIT_PROTOCOL": "version=2"})
+            rb = proc([str(as_ssh(d))] + den_argv(s, f"{USER}@127.0.0.1", cmd), env=env)
+            rs = proc([SSH, "-F", str(cfg)] + den_argv(s, f"{USER}@127.0.0.1", cmd), env=env)
+    finally:
+        rig.cleanup()
     compare(d, f"burrow {rb[0]} {rb[1]!r}\nssh {rs[0]} {rs[1]!r}\n")
     check(rb[0] == rs[0] == 0 and rb[1] == rs[1] == b"a b'c:version=2", f"burrow {rb[0]} {rb[1]!r} {tail(rb[2])}; ssh {rs[0]} {rs[1]!r}")
 
@@ -1665,12 +1671,22 @@ def cli_ssh_uri():
 
 @row
 def cli_config():
-    """~/.ssh/config: Host and Match host blocks; first value wins."""
+    """~/.ssh/config: Host and Match host blocks; first value wins. The config
+    is in the account's home (ci/home-account-contract.json)."""
     d = run_dir("cli-config")
+    rig = HomeRig(d)
+    rig.mkdir(rig.root / ".ssh")
+    cfg = rig.root / ".ssh" / "config"
+    rig.claim(cfg)
+    try:
+        cli_config_runs(d, cfg)
+    finally:
+        rig.cleanup()
+
+
+def cli_config_runs(d, cfg):
     with session_server(d) as s:
         kh = known(d, s)
-        cfg = d / "home" / ".ssh" / "config"
-        cfg.parent.mkdir(mode=0o700)
         cfg.write_text(f"Host nothere\n    ForwardAgent yes\nHost row-alias\n    Hostname 127.0.0.1\n    Port {s.port}\n"
                        f"    User {USER}\nMatch host 127.0.0.1\n    IdentityFile {d / 'id_user'}\n    UserKnownHostsFile {kh}\n"
                        f"Host *\n    Port 1\n")
