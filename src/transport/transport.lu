@@ -3,7 +3,7 @@
 //! burrow.transport — the SSH transport layer (RFC 4253) over one TCP
 //! connection: the version exchange, the key exchange and every
 //! re-exchange, strict kex, ext-info, the service request, and
-//! disconnects.
+//! the disconnects.
 //!
 //! **Blocking, one connection.** `dial` opens the socket; `start` runs
 //! the version exchange and the first key exchange; `service` asks for a
