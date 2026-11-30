@@ -377,7 +377,7 @@ fn main() -> int {
                 "/etc/passwd: the line for uid {uid} is malformed or longer than 4096 bytes",
             )
         }
-        home = a.home
+        home = env.get("HOME") else ""
         user = a.name
     }
     if s.refusal == "" {
