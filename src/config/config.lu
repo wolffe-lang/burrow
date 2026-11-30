@@ -967,6 +967,9 @@ fn expand(mut s: Settings, p: str, home: str, passwd: List[byte]) -> str {
     if !p.starts_with("~") {
         return p
     }
+    if p != "~" && !p.starts_with("~/") {
+        return p
+    }
     if p == "~" {
         return home
     }
