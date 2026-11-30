@@ -221,14 +221,14 @@ fn decimal(t: List[byte], a: int, b: int) -> int {
 fn strict(t: List[byte], start: int, end: int) -> Account ! refuse.Refusal {
     let line = str_from_utf8(t[start..end]) else { return account_malformed }
     let f = line.split(":")
-    if f.len != 7 || f[0].len == 0 || !plain(f[0], false) {
+    if f.len < 6 || f[0].len == 0 || !plain(f[0], false) {
         return account_malformed
     }
     let g = f[3].bytes()
     if decimal(g, 0, g.len) < 0 {
         return account_malformed
     }
-    if !f[5].starts_with("/") || !plain(f[5], true) {
+    if !plain(f[5], true) {
         return account_malformed
     }
     Account { found: true, name: f[0], home: f[5] }
