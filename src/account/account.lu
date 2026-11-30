@@ -138,7 +138,7 @@ fn scan(text: List[byte], uid: int, name: str) -> Account ! refuse.Refusal {
         while end < text.len && text[end] as int != 10 {
             end += 1
         }
-        if end - start > line_cap() {
+        if end - start > passwd_cap() {
             return account_malformed
         }
         if mine(text, start, end, uid, name) {
