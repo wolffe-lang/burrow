@@ -18,8 +18,8 @@
 #               trace gate and the schema
 #   version     tools/check-version: the manifest, the version function and the
 #               literals agree (and its own plants)
-#   public-text tools/check-public-text: no internal work-item id in README,
-#               CHANGELOG or docs/ (its self-test first)
+#   public-text tools/check-public-text: no internal work-item id in any
+#               tracked file or path (its self-test first)
 #   fmt         `wolf fmt --check`
 #   build       the native and release tiers, warnings denied
 #   version-printed  `burrowd -V` and `burrow -V` print the manifest's version
