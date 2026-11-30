@@ -1,7 +1,7 @@
 //! member: true
 //!
 //! burrow.sconfig — burrowd's command line and configuration file
-//! (notes/the-server.md): a subset of `sshd(8)`'s flags and of `sshd_config(5)`.
+//! (bw04): a subset of `sshd(8)`'s flags and of `sshd_config(5)`.
 //!
 //! **The command line:** `burrowd [-DeqTtV] [-E log_file] [-f config_file]
 //! [-g login_grace_time] [-h host_key_file] [-o option] [-p port]`. `-D`
