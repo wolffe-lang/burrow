@@ -95,7 +95,7 @@ fn status(id: int, code: int) -> List[byte] {
         if code == 5 {
             "Malformed SFTP request"
         } else if code == 4 {
-            "SFTP limit exceeded"
+            "Invalid SFTP value or limit exceeded"
         } else {
             "Operation unsupported"
         },
@@ -137,7 +137,10 @@ fn attrs(mut r: wire.Reader) -> int {
         return 5
     }
     if ordinary % 2 == 1 {
-        let _ = wire.read_raw(mut r, 8) else { return 5 }
+        let _ = wire.read_u64(mut r) else |e| match e {
+            short => { return 5 },
+            malformed => { return 4 },
+        }
     }
     if ordinary / 2 % 2 == 1 {
         let _ = wire.read_raw(mut r, 8) else { return 5 }
@@ -194,7 +197,7 @@ fn shape(mut r: wire.Reader, kind: int) -> int {
         if flags > 63 ||
             flags % 4 == 0 ||
             (flags / 16 % 2 == 1 || flags / 32 % 2 == 1) && flags / 8 % 2 == 0 ||
-            flags / 4 % 2 == 1 && flags / 2 % 2 == 0 {
+            (flags / 4 % 2 == 1 || flags / 16 % 2 == 1) && flags / 2 % 2 == 0 {
             return 4
         }
     }
@@ -205,17 +208,22 @@ fn shape(mut r: wire.Reader, kind: int) -> int {
         }
     }
     if kind == 5 || kind == 6 {
-        let offset = wire.read_raw(mut r, 8) else { return 5 }
-        if offset[0] as int >= 128 {
-            return 4
+        let offset = wire.read_u64(mut r) else |e| match e {
+            short => { return 5 },
+            malformed => { return 4 },
         }
+        var length = 0
         if kind == 5 {
-            let _ = wire.read_u32(mut r) else { return 5 }
+            length = wire.read_u32(mut r) else { return 5 }
         } else {
             let data = wire.read_string(mut r) else { return 5 }
-            if data.len > 32768 {
+            length = data.len
+            if length > 32768 {
                 return 4
             }
+        }
+        if length > 9223372036854775807 - offset {
+            return 4
         }
     }
     if kind == 18 || kind == 20 {
