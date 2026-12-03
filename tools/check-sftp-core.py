@@ -88,6 +88,9 @@ class Rows:
         for n in range(1, len(INIT)):
             rc, got = self.run(INIT[:n])
             assert rc == 1 and not got, 'truncated frame must fail'
+        rc, got = self.run(INIT + packet(222, 4, b'x' * (262140 - 5)))
+        assert rc == 0 and got[0] == VERSION and len(got) == 2
+        status(got[1], 4, 8)
         for n in (0, 1, 4, 262141, 0xffffffff):
             rc, got = self.run(u(n))
             assert rc == 1 and not got, 'frame bound must fail before body'
@@ -137,7 +140,11 @@ class Rows:
                     packet(5, 2, string(b'h') + q(1 << 63) + u(1)),
                     packet(3, 2, string('f') + u(64) + u(0)),
                     packet(3, 2, string('f') + u(16) + u(0)),
-                    packet(9, 2, string('f') + u(0x80000000) + u(129))]
+                    packet(9, 2, string('f') + u(0x80000000) + u(129)),
+                    packet(5, 2, string(b'h') + q((1 << 63) - 1) + u(2)),
+                    packet(6, 2, string(b'h') + q((1 << 63) - 1) + string(b'xx')),
+                    packet(9, 2, string('f') + u(1) + q(1 << 63)),
+                    packet(3, 2, string('f') + u(25) + u(0))]
         for request in requests:
             rc, got = self.run(INIT + request + LIMITS)
             assert rc == 0 and len(got) == 3 and got[-1] == LIMIT_REPLY

@@ -93,13 +93,11 @@ fn frame_limit() -> bool {
             return false
         }
     }
-    var body = packet(6, 1)
-    while body.len < 262140 {
-        (mut body).push(0 as byte)
-    }
     var f = sftp.framer()
-    let max = sftp.feed(mut f, framed(body))
-    !max.failed && max.complete && max.used == 262144 && same(max.packet, body) && sftp.ended(f)
+    var header = List[byte]()
+    wire.put_u32(mut header, 262140)
+    let max = sftp.feed(mut f, header)
+    !max.failed && !max.complete && max.used == 4 && f.length == 262144 && !sftp.ended(f)
 }
 
 fn version() -> bool {
