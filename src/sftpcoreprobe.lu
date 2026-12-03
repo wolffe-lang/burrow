@@ -1,8 +1,55 @@
 //! member: false
 
-// Prediction: this deliberate row-program stub fails the stdio integration
-// and OpenSSH client rows by name before the bridge is implemented.
-// It is never installed, shipped or used by burrowd.
+// Stdio row program for the private SFTP core. Never installed or shipped.
+// It does not open requested paths or enable a burrowd subsystem.
+use sftp
+use wire
+use std.fs
+
 fn main() -> int {
-    1
+    var input = fs.stdin()
+    var output = fs.stdout()
+    var decoder = sftp.framer()
+    var session = sftp.session()
+    var input_ended = false
+    while !input_ended {
+        region turn {
+            let chunk = fs.read_chunk(mut input, 32768) else |e| match e {
+                eof => {
+                    input_ended = true
+                    List[byte]()
+                },
+                io => {
+                    eprint("sftp core probe: input failed")
+                    return 1
+                },
+            }
+            var pos = 0
+            while pos < chunk.len {
+                let got = sftp.feed(mut decoder, chunk[pos..chunk.len])
+                pos += got.used
+                if got.failed {
+                    eprint("sftp core probe: malformed frame")
+                    return 1
+                }
+                if got.complete {
+                    let reply = sftp.on(mut session, got.packet)
+                    if reply.data.len > 0 {
+                        var bytes = List[byte]()
+                        wire.put_u32(mut bytes, reply.data.len)
+                        wire.put_raw(mut bytes, reply.data)
+                        fs.write_chunk(mut output, bytes) else {
+                            eprint("sftp core probe: output failed")
+                            return 1
+                        }
+                    }
+                    if reply.fatal {
+                        eprint("sftp core probe: malformed request")
+                        return 1
+                    }
+                }
+            }
+        }
+    }
+    if sftp.ended(decoder) then 0 else 1
 }
