@@ -316,12 +316,18 @@ pub fn handles(seed: List[byte]) -> Handles {
         h.seed = copy seed
         var i = 0
         while i < 64 {
+            var token = List[byte]()
+            var j = 0
+            while j < 16 {
+                (mut token).push(0 as byte)
+                j += 1
+            }
             (mut h.slots).push(Slot {
                 live: false,
                 kind: 0,
                 rights: 0,
                 generation: 0,
-                token: List[byte](),
+                token: token,
             })
             i += 1
         }
@@ -357,7 +363,11 @@ pub fn claim(mut h: Handles, kind: int, rights: int) -> Claimed {
             h.slots[i].kind = kind
             h.slots[i].rights = rights
             h.slots[i].generation = generation
-            h.slots[i].token = copy token
+            var j = 0
+            while j < 16 {
+                h.slots[i].token[j] = token[j]
+                j += 1
+            }
             no.okay = true
             no.index = i
             no.token = copy token
@@ -376,11 +386,10 @@ pub fn find(h: Handles, token: List[byte], kind: int, rights: int) -> int {
     }
     var i = 0
     while i < h.slots.len {
-        let slot = h.slots[i]
-        if slot.live && wire.ct_eq(slot.token, token) {
-            if kind != 0 && kind != slot.kind ||
-                rights % 2 == 1 && slot.rights % 2 == 0 ||
-                rights / 2 == 1 && slot.rights / 2 == 0 {
+        if h.slots[i].live && wire.ct_eq(h.slots[i].token, token) {
+            if kind != 0 && kind != h.slots[i].kind ||
+                rights % 2 == 1 && h.slots[i].rights % 2 == 0 ||
+                rights / 2 == 1 && h.slots[i].rights / 2 == 0 {
                 return -1
             }
             return i
@@ -400,7 +409,11 @@ pub fn release(mut h: Handles, token: List[byte]) -> bool {
     h.slots[index].live = false
     h.slots[index].kind = 0
     h.slots[index].rights = 0
-    (mut h.slots[index].token).reset()
+    var j = 0
+    while j < 16 {
+        h.slots[index].token[j] = 0 as byte
+        j += 1
+    }
     true
 }
 
