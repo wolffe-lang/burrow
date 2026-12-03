@@ -554,7 +554,10 @@ and `PROTOCOL.certkeys` (to refuse its names), read from a release
 tarball's top level; the man pages `ssh(1)`, `ssh-keygen(1)`,
 `ssh_config(5)`, `sshd(8)` and `sshd_config(5)`; and, for hashed
 known_hosts names, FIPS 180-4 and RFC 2104 with NIST's published vectors.
-No SHA-1 or HMAC library's source is read.
+No SHA-1 or HMAC library's source is read. The private SFTP protocol core
+also reads `draft-ietf-secsh-filexfer-02` (version 3) and the limits extension
+in `PROTOCOL` §4.8, listed in [SOURCES](docs/SOURCES.md#sftp-protocol-core).
+That core is not yet connected to burrowd; subsystem requests remain refused.
 
 **Never read:** any `.c` or `.h` file of OpenSSH, nor the code or tests of
 any other ssh implementation (dropbear, libssh, libssh2, Go's
