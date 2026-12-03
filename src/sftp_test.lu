@@ -33,8 +33,12 @@ fn status(p: List[byte], id: int, code: int) -> bool {
     let got_code = wire.read_u32(mut r) else -1
     let text = wire.read_utf8(mut r) else "invalid"
     let language = wire.read_utf8(mut r) else "invalid"
-    kind == 101 && got_id == id && got_code == code && text.len <= 256 &&
-        language == "" && wire.at_end(r)
+    kind == 101 &&
+        got_id == id &&
+        got_code == code &&
+        text.len <= 256 &&
+        language == "" &&
+        wire.at_end(r)
 }
 
 fn framing() -> bool {
@@ -139,7 +143,9 @@ fn handles() -> bool {
     var i = 0
     while i < 64 {
         let got = sftp.claim(mut h, if i % 2 == 0 then 1 else 2, if i % 2 == 0 then 3 else 0)
-        if !got.okay || got.token.len != 16 || got.index != i ||
+        if !got.okay ||
+            got.token.len != 16 ||
+            got.index != i ||
             sftp.find(h, got.token, if i % 2 == 0 then 1 else 2, 0) != i {
             return false
         }
@@ -156,8 +162,11 @@ fn handles() -> bool {
         return false
     }
     let reused = sftp.claim(mut h, 1, 1)
-    if !reused.okay || reused.index != 0 || same(reused.token, tokens[0]) ||
-        sftp.find(h, tokens[0], 1, 0) != -1 || sftp.find(h, reused.token, 1, 2) != -1 {
+    if !reused.okay ||
+        reused.index != 0 ||
+        same(reused.token, tokens[0]) ||
+        sftp.find(h, tokens[0], 1, 0) != -1 ||
+        sftp.find(h, reused.token, 1, 2) != -1 {
         return false
     }
     var other = sftp.handles(wire.bytes_of("another seed...."))
@@ -195,12 +204,14 @@ fn refusals() -> bool {
     wire.put_text(mut limits, "limits@openssh.com")
     let answer = sftp.on(mut s, limits)
     var r = wire.reader(answer.data)
-    if answer.fatal || (wire.read_u8(mut r) else -1) != 201 ||
+    if answer.fatal ||
+        (wire.read_u8(mut r) else -1) != 201 ||
         (wire.read_u32(mut r) else -1) != 2 ||
         (wire.read_u64(mut r) else -1) != 262144 ||
         (wire.read_u64(mut r) else -1) != 32768 ||
         (wire.read_u64(mut r) else -1) != 32768 ||
-        (wire.read_u64(mut r) else -1) != 64 || !wire.at_end(r) {
+        (wire.read_u64(mut r) else -1) != 64 ||
+        !wire.at_end(r) {
         return false
     }
     let malformed = sftp.on(mut s, packet(17, 4))
