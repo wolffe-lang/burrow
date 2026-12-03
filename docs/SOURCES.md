@@ -31,6 +31,25 @@ not on the reading list and was not read: burrow's hash is RFC 4253 §8's with
 `e` and `f` replaced by the string-encoded Q_C and Q_S of RFC 8731 §3, and the
 handshake rows against the pinned `sshd` confirm it.
 
+## SFTP protocol core
+
+The private core uses `draft-ietf-secsh-filexfer-02`, the version 3
+Internet-Draft, §§3–8: framing, initialization, attributes, requests,
+responses and extensions. The text was fetched from
+`https://www.ietf.org/archive/id/draft-ietf-secsh-filexfer-02.txt` on
+2026-12-02, SHA-256
+`3f69664d8050a28a23ca63b21973cdd42ddab88f1db161c29d79d4fc132c5deb`.
+It is an expired draft, not a published RFC.
+
+The limits extension is OpenSSH's published `PROTOCOL` §4.8, revision
+1.55, also read from the `V_10_0_P2` tag's raw protocol-note file on
+2026-12-02, SHA-256
+`62ef4f89e323fc357321cdbd39200c53f5dc95af22080900b603c240a1c41ed2`.
+No OpenSSH implementation source was read. The native stdio row uses an
+OpenSSH sftp client only as a black box; it must recognize the version and
+limits before the core refuses filesystem operations. This core is not yet
+an enabled burrowd subsystem.
+
 ## The primitives' specifications
 
 Read for the independent vector generator (`tools/vectorgen.py`), which
