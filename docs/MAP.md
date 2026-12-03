@@ -60,6 +60,8 @@ clone, fetch and push byte for byte as the pinned `ssh` does
 | `src/sauth` | authentication from the server's side as a state machine with no I/O: the request, the decision, the tries, a changed user or service |
 | `src/mon` | the monitor's checks: the account (passwd and group as root, the running user otherwise), the key against `authorized_keys`, the signature over its own session identifier |
 | `src/pipe` | bounded frames between burrowd's processes (length, kind, RFC 4251 strings) |
+| `src/sftp` | a private, I/O-free SFTP version 3 core: bounded framing, initialization, typed handle limits and refusals; not connected to burrowd, with filesystem requests still unsupported |
+| `src/sftpcoreprobe.lu` | a test-only stdio bridge for that core, never installed or shipped; no requested filesystem operations |
 | `src/worker` | authentication in the unprivileged worker, asking the monitor; or deciding in place in the one-process program |
 | `src/schannel` | burrowd's one `session` channel as a state machine with no I/O: requests taken and refused by name, the window, the ends; `pty-req` and `window-change` parsed and kept (B7) |
 | `src/ttymodes` | RFC 4254 §8's encoded terminal modes (and RFC 8160's IUTF8), decoded (B7), and the ones a client sends, in the pinned `ssh`'s order (B8); no I/O |
@@ -352,6 +354,7 @@ Three black-box findings shape B1:
 | tool | what it runs |
 |---|---|
 | `tools/check-test` | every `src/*_test.lu` on the checked machine, natively and on lupin; complete JSON inventory and summary required, native fallbacks retried checked-only, unsupported never a pass |
+| `tools/check-sftp-core.py` | test-only native stdio integration, malformed/bounded requests and an OpenSSH sftp client recognizing version 3 before REALPATH is deliberately refused; not an SSH or file-transfer acceptance test |
 | `tools/check-test-results.py`, `tools/check-test-test.py` | the pinned unit/checked observation judge and full-wrapper fake-toolchain regressions, run by the unit entrypoint; streams retained separately, each backend reported independently |
 | `tools/check-transport` | the transport rows: burrow against a row-owned `sshd` on loopback, through `tools/mitm.py`'s relay for the mutation rows |
 | `tools/vectorgen.py` | the independent vectors, regenerated and compared byte for byte |
