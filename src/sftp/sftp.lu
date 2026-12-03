@@ -1,0 +1,87 @@
+//! member: true
+//!
+//! burrow.sftp — private protocol core from draft-ietf-secsh-filexfer-02.
+//! It is not connected to burrowd: filesystem operations remain unsupported.
+//! Initial stubs let the native rows fail by name before their fixes.
+
+pub struct Framer {
+    data: List[byte],
+    length: int,
+    dead: bool,
+}
+
+pub struct Fed {
+    used: int,
+    complete: bool,
+    failed: bool,
+    packet: List[byte],
+}
+
+pub fn framer() -> Framer {
+    Framer { data: List[byte](), length: 0, dead: false }
+}
+
+pub fn feed(mut _f: Framer, _data: List[byte]) -> Fed {
+    Fed { used: 0, complete: false, failed: true, packet: List[byte]() }
+}
+
+pub fn ended(_f: Framer) -> bool {
+    false
+}
+
+pub struct Session {
+    ready: bool,
+    dead: bool,
+}
+
+pub struct Reply {
+    data: List[byte],
+    fatal: bool,
+}
+
+pub fn session() -> Session {
+    Session { ready: false, dead: false }
+}
+
+pub fn on(mut _s: Session, _packet: List[byte]) -> Reply {
+    Reply { data: List[byte](), fatal: true }
+}
+
+pub struct Slot {
+    live: bool,
+    kind: int,
+    rights: int,
+    generation: int,
+    token: List[byte],
+}
+
+pub struct Handles {
+    seed: List[byte],
+    slots: List[Slot],
+}
+
+pub struct Claimed {
+    okay: bool,
+    index: int,
+    token: List[byte],
+}
+
+pub fn handles(seed: List[byte]) -> Handles {
+    Handles { seed: copy seed, slots: List[Slot]() }
+}
+
+pub fn claim(mut _h: Handles, _kind: int, _rights: int) -> Claimed {
+    Claimed { okay: false, index: -1, token: List[byte]() }
+}
+
+pub fn find(_h: Handles, _token: List[byte], _kind: int, _rights: int) -> int {
+    -1
+}
+
+pub fn release(mut _h: Handles, _token: List[byte]) -> bool {
+    false
+}
+
+pub fn active(_h: Handles) -> int {
+    0
+}
