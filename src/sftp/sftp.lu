@@ -4,12 +4,14 @@
 //! It is not connected to burrowd: filesystem operations remain unsupported.
 //! Initial stubs let the native rows fail by name before their fixes.
 
+/// A bounded incremental frame, including its four-byte length header.
 pub struct Framer {
     data: List[byte],
     length: int,
     dead: bool,
 }
 
+/// At most one packet consumed from a caller's byte chunk.
 pub struct Fed {
     used: int,
     complete: bool,
@@ -17,36 +19,46 @@ pub struct Fed {
     packet: List[byte],
 }
 
+/// An empty frame decoder.
 pub fn framer() -> Framer {
     Framer { data: List[byte](), length: 0, dead: false }
 }
 
-pub fn feed(mut _f: Framer, _data: List[byte]) -> Fed {
+/// Consume up to one frame; a fatal error permanently poisons the decoder.
+pub fn feed(mut f: Framer, _data: List[byte]) -> Fed {
+    f.dead = true
     Fed { used: 0, complete: false, failed: true, packet: List[byte]() }
 }
 
+/// Whether EOF is at a clean frame boundary rather than a partial frame.
 pub fn ended(_f: Framer) -> bool {
     false
 }
 
+/// Initialization state only; no filesystem privileges or handles live here.
 pub struct Session {
     ready: bool,
     dead: bool,
 }
 
+/// One unframed reply, or a fatal protocol error and optional STATUS.
 pub struct Reply {
     data: List[byte],
     fatal: bool,
 }
 
+/// A session waiting for its first INIT.
 pub fn session() -> Session {
     Session { ready: false, dead: false }
 }
 
-pub fn on(mut _s: Session, _packet: List[byte]) -> Reply {
+/// Negotiate or refuse one complete packet; never perform filesystem I/O.
+pub fn on(mut s: Session, _packet: List[byte]) -> Reply {
+    s.dead = true
     Reply { data: List[byte](), fatal: true }
 }
 
+/// A typed protocol slot, not an operating-system descriptor.
 pub struct Slot {
     live: bool,
     kind: int,
@@ -55,33 +67,42 @@ pub struct Slot {
     token: List[byte],
 }
 
+/// Fixed-capacity protocol handles scoped by an entropy-derived seed.
 pub struct Handles {
     seed: List[byte],
     slots: List[Slot],
 }
 
+/// A successful slot reservation, or okay=false without an allocated resource.
 pub struct Claimed {
     okay: bool,
     index: int,
     token: List[byte],
 }
 
+/// Prepare a table with a 16-byte private seed; invalid seeds cannot allocate.
 pub fn handles(seed: List[byte]) -> Handles {
     Handles { seed: copy seed, slots: List[Slot]() }
 }
 
-pub fn claim(mut _h: Handles, _kind: int, _rights: int) -> Claimed {
+/// Reserve a file (kind=1) or directory (kind=2), with read/write rights 1/2.
+pub fn claim(mut h: Handles, _kind: int, _rights: int) -> Claimed {
+    (mut h.slots).reset()
     Claimed { okay: false, index: -1, token: List[byte]() }
 }
 
+/// Find a live token with matching kind (0 means either) and required rights.
 pub fn find(_h: Handles, _token: List[byte], _kind: int, _rights: int) -> int {
     -1
 }
 
-pub fn release(mut _h: Handles, _token: List[byte]) -> bool {
+/// Invalidate a live token; false for forged, stale or already closed handles.
+pub fn release(mut h: Handles, _token: List[byte]) -> bool {
+    (mut h.slots).reset()
     false
 }
 
+/// The number of live slots, never more than 64.
 pub fn active(_h: Handles) -> int {
     0
 }

@@ -212,10 +212,10 @@ fn refusals() -> bool {
 
 fn row(name: str, okay: bool) -> int {
     if okay {
-        println("PASS {name}")
+        print("PASS {name}\n")
         return 0
     }
-    println("FAIL {name}")
+    print("FAIL {name}\n")
     1
 }
 
