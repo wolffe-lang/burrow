@@ -45,7 +45,7 @@ pub fn feed(mut f: Framer, data: List[byte]) -> Fed {
         if f.data.len == 4 {
             var r = wire.reader(f.data)
             let length = wire.read_u32(mut r) else 0
-            if length < 5 || length > 262140 {
+            if length < 5 || length > 262141 {
                 f.dead = true
                 result.failed = true
                 return result
