@@ -1,10 +1,7 @@
 ## Unreleased
 
-- The toolchain pin moves to wolf 0.2.42 and lupin 0.1.63, every archive by
-  its published digest, and the std pin to `d58f9e1c`, the commit the wolf
-  0.2.42 archive bundles. It holds the earlier std pin `77cf3210`, 163
-  commits on, including the rewritten ChaCha20 and Curve25519. The check-test
-  self-test's checked observation names the new pin, as the judge requires.
+- Pin wolf 0.2.44, lupin 0.1.63 and the standard-library revision bundled
+  with the compiler. The checked observation fixture names the new pin.
   No source moves.
 
 - The version check (`tools/check-version`, with its self-test) runs in the

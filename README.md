@@ -297,7 +297,7 @@ The toolchain and the oracle are pinned by digest (`wolf-toolchain.toml`,
 `burrow-oracle.toml`); every tool refuses a binary that does not match.
 
 ```sh
-tools/fetch-toolchain                 # wolf 0.2.42, lupin 0.1.63, the std at its pin
+tools/fetch-toolchain                 # wolf 0.2.44, lupin 0.1.63, the std at its pin
 tools/build --all                     # target/{native,release}/{burrow,burrow-keygen,burrowd}, rows/
 tools/check-test                      # src/*_test.lu: checked machine, native, lupin
 tools/in-container tools/fetch-oracle # OpenSSH 10.0p2, built in the pinned image
