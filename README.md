@@ -326,7 +326,9 @@ change), that no tracked file names an internal
 work-item id (`tools/check-public-text`), formatting, both compiler tiers, the
 version each program prints, the release path's dry run
 (`tools/check-release --dry`, below), the unit rows, the transport, session and hostile-peer rows on both tiers, the
-server's rows and its hostile-client rows on both tiers, git through
+server's rows and its hostile-client rows on both tiers, the fault margin
+(`tools/check-faults`: the minor faults a growing `cat` adds per MiB, at most
+64 on each side), git through
 burrowd, den over burrow on both tiers, GitHub read only, the live push,
 the static build, and the three measurements against the pinned `ssh` and
 `sshd`. A step that cannot
@@ -479,8 +481,8 @@ a fresh private work directory for each invocation and removed afterward.
 
 Unlabelled pull requests run one cheap job that points at the local
 gauntlet. The `ci` or `full-matrix` label runs the full set: the Linux
-gauntlet in the pinned container (the server's rows and its hostile-client
-rows among them) and the macOS job. `tools/check-session`, its line-ending
+gauntlet in the pinned container (the server's rows, its hostile-client
+rows and the fault margin among them: a count, not a timing) and the macOS job. `tools/check-session`, its line-ending
 rows included, compares burrow with the pinned `ssh` and `sshd`, which live
 only in that container, so it runs only on Linux; the macOS job runs the
 unit rows, `tools/check-server-local` and the release path's dry run. den
