@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""check-faults — the minor page faults a growing `cat` adds, per MiB: a count, not a timing.
+
+    tools/in-container python3 -I tools/check-faults --bin target/release/burrow --server-bin target/release/burrowd
+    python3 -I tools/check-faults --self-test
+
+Two rows, each a `cat` both ways (a file into the remote `cat`, its output back), at 4 MiB and at 16 MiB, three
+rounds, the least count at each size kept:
+
+  faults-client  release burrow against the pinned sshd; burrow's own minor faults, from wait4's rusage
+  faults-server  the pinned ssh against release burrowd; the minor faults of burrowd's process tree, the
+                 children it has reaped included (/proc/PID/stat), read once the connection's processes are gone
+
+Each row judges the faults the extra 12 MiB adds, per MiB: (f16 - f4) / 12, at most 64. Taking the 4 MiB run's
+count away removes start-up and key exchange, which cost the same at any size (about 800 faults).
+
+Why a count: since wolf 0.2.42 the runtime fixes glibc's mmap threshold at 128 KiB (wolf-lang#1265). A loop turn
+whose region grows past what the runtime's chunk pool keeps then maps a fresh chunk every turn and faults in every
+page it touches. burrow's trunk took about 2,800 faults per MiB on the client and 5,300 on the server that way
+(burrow#85); a turn that fits takes almost none. The count does not depend on the host's speed or load, so the row
+runs on a hosted runner. Linux only: it reads /proc, and glibc's allocator is what it judges.
+
+Prints `FAULTS side=<side> f4=<n> f16=<n> per_mib=<x> margin=64` for each row, and `FAIL faults-<side> <x> over 64`
+at column 0 for a miss; exit 1 then.
+"""
+import argparse
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+MARGIN = 64
+SIZES = (4, 16)
+ROUNDS = 3
+
+
+def stat_faults(text):
+    """Minor faults of a process and of the children it has reaped, from one /proc/PID/stat text: after the
+    command's closing parenthesis, minflt and cminflt are the 8th and 9th fields (proc(5))."""
+    fs = text.rsplit(")", 1)[1].split()
+    return int(fs[7]) + int(fs[8])
+
+
+def descendants(ps_text, pid):
+    """`pid` and every process under it, from `ps -A -o pid=,ppid=` output."""
+    kids = {}
+    for line in ps_text.splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+            kids.setdefault(int(f[1]), []).append(int(f[0]))
+    seen, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        if p not in seen:
+            seen.append(p)
+            todo.extend(kids.get(p, []))
+    return seen
+
+
+def per_mib(f4, f16):
+    return (f16 - f4) / (SIZES[1] - SIZES[0])
+
+
+def verdict(side, f4, f16):
+    """The row's FAULTS line, and its FAIL line or None."""
+    v = per_mib(f4, f16)
+    line = f"FAULTS side={side} f4={f4} f16={f16} per_mib={v:.1f} margin={MARGIN}"
+    return line, (f"FAIL faults-{side} {v:.1f} over {MARGIN}" if v > MARGIN else None)
+
+
+def tree_faults(pid):
+    ps = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout
+    total = 0
+    for p in descendants(ps, pid):
+        try:
+            total += stat_faults(pathlib.Path(f"/proc/{p}/stat").read_text())
+        except (OSError, ValueError, IndexError):
+            pass
+    return total
+
+
+def settled_faults(pid, wait=10.0):
+    """The tree's count once two reads 0.3 s apart agree: the connection's processes reaped into it."""
+    deadline = time.monotonic() + wait
+    last = tree_faults(pid)
+    while time.monotonic() < deadline:
+        time.sleep(0.3)
+        now = tree_faults(pid)
+        if now == last:
+            return now
+        last = now
+    raise RuntimeError(f"burrowd's process tree under {pid} did not settle in {wait:.0f} s")
+
+
+def cat_through(argv, src, env, out):
+    """Run `argv` (a client running the remote `cat`) with `src` as stdin; check the bytes came back whole. Returns
+    the client's rusage."""
+    with open(src, "rb") as fi, open(out, "wb") as fo:
+        p = subprocess.Popen(argv, stdin=fi, stdout=fo, stderr=subprocess.DEVNULL, env=env)
+        _, status, ru = os.wait4(p.pid, 0)
+    code = os.waitstatus_to_exitcode(status)
+    if code != 0 or out.stat().st_size != src.stat().st_size:
+        raise RuntimeError(f"{argv[0]} cat: exit {code}, {out.stat().st_size} of {src.stat().st_size} bytes back")
+    if out.read_bytes() != src.read_bytes():
+        raise RuntimeError(f"{argv[0]} cat: the bytes came back changed")
+    return ru
+
+
+def inputs(work):
+    srcs = {}
+    for mib in SIZES:
+        srcs[mib] = work / f"in-{mib}.bin"
+        srcs[mib].write_bytes(os.urandom(mib << 20))
+    return srcs
+
+
+def client_counts(bin_, work):
+    import oraclelib
+    key = work / "id_client"
+    for f in (key, work / "id_client.pub"):
+        if f.exists():
+            f.unlink()
+    oraclelib.keygen(key, "ed25519", comment="burrow-faults")
+    srcs = inputs(work)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "LC_ALL": "C"}
+    got = {mib: [] for mib in SIZES}
+    with oraclelib.Sshd(work / "sshd", log_level="INFO", authorized=[str(key) + ".pub"]) as s:
+        kh = work / "known_hosts"
+        kh.write_text(s.known_hosts_line())
+        argv = [str(bin_), "-F", "none", "-p", str(s.port), "-o", f"UserKnownHostsFile={kh}", "-i", str(key), "-l",
+                "burrowtest", "127.0.0.1", "cat"]
+        for r in range(ROUNDS):
+            for mib in SIZES:
+                ru = cat_through(argv, srcs[mib], env, work / "out.bin")
+                got[mib].append(ru.ru_minflt)
+                print(f"check-faults: client round {r + 1} {mib} MiB: {ru.ru_minflt} faults", flush=True)
+    return min(got[SIZES[0]]), min(got[SIZES[1]])
+
+
+def server_counts(bin_, work):
+    import serverlib
+    serverlib.ensure_accounts()
+    srcs = inputs(work)
+    got = {mib: [] for mib in SIZES}
+    with serverlib.Pair(bin_, work / "pair") as p:
+        pid = p.burrowd.proc.pid
+        argv = p.argv(p.burrowd.port, ["cat"])
+        for r in range(ROUNDS):
+            for mib in SIZES:
+                before = settled_faults(pid)
+                cat_through(argv, srcs[mib], p.env(), work / "out.bin")
+                n = settled_faults(pid) - before
+                got[mib].append(n)
+                print(f"check-faults: server round {r + 1} {mib} MiB: {n} faults", flush=True)
+    return min(got[SIZES[0]]), min(got[SIZES[1]])
+
+
+def self_test():
+    stat = "4242 (burrowd) S 1 4242 4242 0 -1 4194560 812 31337 0 3 10 4 99 7 20 0 1 0 5 1000 50"
+    assert stat_faults(stat) == 812 + 31337, stat_faults(stat)
+    assert stat_faults("4243 (a (b) c) R 1 1 1 0 -1 0 5 6 0 0 0 0") == 11
+    ps = "  1  0\n 10  1\n 11 10\n 12 10\n 13 11\n 20  1\n bad line\n"
+    assert sorted(descendants(ps, 10)) == [10, 11, 12, 13], descendants(ps, 10)
+    assert descendants(ps, 13) == [13]
+    assert per_mib(800, 800 + 12 * 64) == 64
+    line, fail = verdict("client", 800, 800 + 12 * 64)
+    assert line == "FAULTS side=client f4=800 f16=1568 per_mib=64.0 margin=64" and fail is None, (line, fail)
+    line, fail = verdict("server", 900, 900 + 12 * 65)
+    assert fail == "FAIL faults-server 65.0 over 64", fail
+    line, fail = verdict("client", 205465 // 16 * 4, 205465)
+    assert fail is not None and fail.startswith("FAIL faults-client "), fail
+    print("check-faults: self-test ok")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bin", help="burrow, for faults-client")
+    ap.add_argument("--server-bin", help="burrowd, for faults-server")
+    ap.add_argument("--self-test", action="store_true")
+    a = ap.parse_args()
+    if a.self_test:
+        self_test()
+        return 0
+    if not (a.bin or a.server_bin):
+        ap.error("--bin, --server-bin or both")
+    if not pathlib.Path("/proc/self/stat").exists():
+        print("FAIL setup check-faults reads /proc: run it on Linux (tools/in-container)")
+        return 1
+    import oraclelib
+    oraclelib.require_oracle()
+    os.umask(0o022)
+    root = oraclelib.ROOT / "target" / "check-faults"
+    fails = 0
+    for side, binary, counts in (("client", a.bin, client_counts), ("server", a.server_bin, server_counts)):
+        if not binary:
+            continue
+        b = pathlib.Path(binary).resolve()
+        if not b.exists():
+            print(f"FAIL setup no binary at {b}")
+            return 1
+        work = root / side
+        work.mkdir(parents=True, exist_ok=True)
+        os.chmod(work, 0o711)
+        f4, f16 = counts(b, work)
+        line, fail = verdict(side, f4, f16)
+        print(line, flush=True)
+        if fail:
+            print(fail, flush=True)
+            fails += 1
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
