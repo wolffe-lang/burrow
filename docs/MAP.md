@@ -368,6 +368,7 @@ Three black-box findings shape B1:
 | `tools/check-hostile` | a scripted server that misbehaves (`tools/fakeserver.py`, built on `tools/vectorgen.py`'s primitives) |
 | `tools/nistvec.py` | NIST's SHA-1 and HMAC-SHA1 vectors (`ci/vectors/nist-sha1.rsp`), regenerated and compared |
 | `tools/measure-session` | login to first byte and `cat` throughput against the pinned `ssh`, held to stated margins |
+| `tools/check-faults`, `ci/fault-margin-contract.json` | the minor faults a growing `cat` adds per MiB, release `burrow` against the pinned `sshd` and the pinned `ssh` against release `burrowd`, each at most 64: a count, not a timing, so the linux job runs it; `--self-test` first |
 | `tools/fetch-den` | den at `burrow-den.toml`'s pin (its commit alone, a clean tree), its own toolchain and `tools/build --native`; den's git oracle held to its digest |
 | `tools/denlib.py` | den, its pinned git, and den's fixture shape: service wrappers that pass on only the `GIT_PROTOCOL` that arrived, and log it; a recorder for an `authorized_keys` `command=` that logs the command `sshd` was sent |
 | `tools/check-den` | den's ssh rows with burrow as `ssh`, each held byte for byte to the same den command through the pinned `ssh`; the `den-command-*` rows hold the command `sshd` is sent to git's form |

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "baseline": "56cfdd8ee3ef667c6dd5a242cf798e5895694167",
+  "scope": "tools/check-faults, a count of the minor page faults a growing cat adds per MiB on each side, run as a step of the linux job and of tools/gate; and the std pin that brings burrow under its margin.",
+  "observed": {
+    "red": "At the baseline, built with wolf 0.2.44, a 64 MiB cat through burrow takes about 2,830 minor faults per MiB on the client and 5,290 on the server, against 13 and 20 for burrow 0.1.0 built with wolf 0.2.39 (burrow#85: medians of 11 interleaved runs on one Linux host, glibc 2.39).",
+    "cause": "Each client and server turn runs in a region of its own and moves one packet of up to 32 KiB. Such a turn allocated about 1.4 MiB of region on the client and 1.7 MiB on the server: past the 1,023 KiB of chunks the runtime's per-thread chunk pool keeps, so every turn opened a 1 MiB chunk that the pool could not hold. Since wolf 0.2.42 the runtime fixes glibc's mmap threshold at 128 KiB (wolf-lang#1265), so that chunk was mapped and unmapped every turn and every page the turn touched faulted in again: one 1,052,672-byte mmap and munmap per packet on each side, counted with strace. Most of the turn was Poly1305 in wolf-std building a 17-element list for every 16-byte block, 480 bytes of region for every 16 bytes of message.",
+    "unseen": "No workflow ran the measure tools, so a hosted runner could not see this. measure, measure-server and measure-den stay unwired: their ratios are timings, and timings stay local. macOS runs no fault row: the count judges glibc's allocator, and the macOS job has no pinned sshd."
+  },
+  "rule": "check-faults runs a cat both ways at 4 MiB and at 16 MiB, three rounds, keeps the least count at each size, and holds (f16 - f4) / 12 to at most 64 on each side. Taking the 4 MiB count away removes start-up and key exchange, which cost the same at any size.",
+  "red_first": "The tool, its self-test and the step are committed before the std pin moves, so the linux job at that commit runs both rows against burrow as it was.",
+  "plants": "One 1,200,000-byte list made in one allocation inside the client's turn (src/session/session.lu) turns faults-client red and nothing else; the same inside the server's turn (src/ssession/ssession.lu) turns faults-server red and nothing else."
+}
