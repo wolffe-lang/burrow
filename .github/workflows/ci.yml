@@ -196,6 +196,9 @@ jobs:
       - name: Hostile-client rows (tools/fakeclient.py), release
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: tools/in-container python3 -I tools/check-server-hostile --bin target/release/burrowd
+      - name: Minor faults per MiB of a growing cat, client and server, release (a count, not a timing)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tools/in-container sh -c 'python3 -I tools/check-faults --self-test && python3 -I tools/check-faults --bin target/release/burrow --server-bin target/release/burrowd'
       - name: No-pty self-raised TERM and retained terminal INT on the bare runner, native
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
