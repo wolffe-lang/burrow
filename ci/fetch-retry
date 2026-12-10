@@ -5,12 +5,12 @@
     ci/fetch-retry git DIR REPO REV     git -C DIR fetch --depth 1 REPO REV
     ci/fetch-retry run WHAT -- CMD...   any command, named WHAT (a docker pull)
 
-Every fetch of burrow's CI and container files that is not apt's goes
-through here: tools/fetch-toolchain (the wolf and lupin archives, the std),
-tools/fetch-oracle (OpenSSH's tarball, signature and key), tools/fetch-den
-(den's pin) and the Linux job's pull of the base image. apt's phases in
-ci/oracle.Containerfile carry the same policy inline, since they run before
-python3 is in the image.
+Every fetch of burrow's CI and container files goes through here but the
+image's .deb files: tools/fetch-toolchain (the wolf and lupin archives, the
+std), tools/fetch-oracle (OpenSSH's tarball, signature and key),
+tools/fetch-den (den's pin) and the Linux job's pull of the base image. The
+.deb files are ci/oracle-inputs's, fetched by digest before the image is
+built with no network.
 
 Each try has a connect timeout and a total limit:
   url  curl --connect-timeout 20 --max-time 300, and a floor of 1 KiB/s
