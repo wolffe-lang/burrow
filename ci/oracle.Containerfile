@@ -8,6 +8,7 @@
 FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
 COPY inputs/debs/ /pins/debs/
 RUN set -eu; \
+    apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --allow-downgrades /pins/debs/*.deb; \
     rm -rf /var/lib/apt/lists/* /pins; \
     dpkg-query -W -f '${Package} ${Version}\n' > /oracle-packages.txt
