@@ -9,5 +9,6 @@
   },
   "rule": "check-faults runs a cat both ways at 4 MiB and at 16 MiB, three rounds, keeps the least count at each size, and holds (f16 - f4) / 12 to at most 64 on each side. Taking the 4 MiB count away removes start-up and key exchange, which cost the same at any size.",
   "red_first": "The tool, its self-test and the step are committed before the std pin moves, so the linux job at that commit runs both rows against burrow as it was.",
+  "repair": "The std pin moves from wolf-std 20e8daba to dc43e7c69a4f6812f36b430fcb760503b3eabb06 (wolf-std#193), where Poly1305 reads each 16-byte block in place. A call's region charge no longer grows with the message: 288 bytes on the native tier at any length, where a 32 KiB message charged 983,360. No source in burrow changes.",
   "plants": "One 1,200,000-byte list made in one allocation inside the client's turn (src/session/session.lu) turns faults-client red and nothing else; the same inside the server's turn (src/ssession/ssession.lu) turns faults-server red and nothing else."
 }

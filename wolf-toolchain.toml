@@ -21,7 +21,10 @@
 # 163 commits on, so a release now bundles everything burrow asked of the
 # std, and tools/fetch-toolchain stages the std at this pin either way.
 
-# wolf 0.2.44 bundles the std tree pinned below.
+# wolf 0.2.44 bundles wolf-std 20e8daba. 2026-12-10: the std pin moves
+# ahead of the bundle to wolf-std trunk dc43e7c6 (wolf-std#193), where
+# Poly1305 reads each block in place: a 32 KiB packet's MAC no longer
+# charges about 961 KiB of the turn's region (burrow#85).
 
 [wolf]
 version = "0.2.44"
@@ -43,4 +46,4 @@ aarch64-unknown-linux-gnu = "3a8e83f26cf24a3a40450e1508fe66b51abdf53d077107dcac3
 
 [std]
 repo = "wolffe-lang/wolf-std"
-rev = "20e8daba49745fa56d92bfd3d6a3c76de0457f4d"
+rev = "dc43e7c69a4f6812f36b430fcb760503b3eabb06"
