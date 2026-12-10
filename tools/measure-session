@@ -12,8 +12,16 @@ figure is the minimum over the rounds. The margins, stated in the
 prediction (notes/auth-and-channels.md) and held here:
 
     login to first byte, wall, burrow / ssh     at most 8x
-    cat 16 MiB, client CPU, burrow / ssh        at most 200x
+    cat 16 MiB, client CPU, burrow / ssh        at most 6.5x
     burrow's CPU for 16 MiB / for 4 MiB         at most 6x (no quadratic)
+
+The `cat` CPU margin is a coarse guard against a return to trunk's cost
+only. It was 200x until burrow#86, whose record read 4.96x for its head and
+10.04x for trunk 56cfdd8 on a quiet x86-64 Linux machine; the margin is the
+head's ratio times 1.25, rounded up to a half. It does not hold burrow#86's
+own gain (about 1.07x in this tool's terms, which sends as much as it
+receives): a return to the code before it passes. That change's record
+holds it.
 
 A perf job: run it with nothing beside it (a block's light lock held too).
 Prints `FAIL measure <what>` at column 0 for a margin missed; exit 1 then.
@@ -100,11 +108,11 @@ def main():
     thru = m["burrow"]["cat16_cpu_min"] / max(m["ssh"]["cat16_cpu_min"], floor)
     lin = m["burrow"]["cat16_cpu_min"] / max(m["burrow"]["cat4_cpu_min"], floor)
     m.update(ratio_login_wall=login, ratio_cat16_cpu=thru, burrow_linearity=lin, runs=a.runs)
-    print(f"measure-session: burrow / ssh: login wall {login:.2f}x (margin 8x); cat 16 MiB cpu {thru:.2f}x (margin 200x); "
+    print(f"measure-session: burrow / ssh: login wall {login:.2f}x (margin 8x); cat 16 MiB cpu {thru:.2f}x (margin 6.5x); "
           f"burrow 16 MiB / 4 MiB cpu {lin:.2f}x (margin 6x)")
     (oraclelib.ROOT / "target" / "measure-session.json").write_text(json.dumps(m, indent=2) + "\n")
     bad = 0
-    for what, value, limit in (("login-ratio", login, 8), ("throughput-ratio", thru, 200), ("linearity", lin, 6)):
+    for what, value, limit in (("login-ratio", login, 8), ("throughput-ratio", thru, 6.5), ("linearity", lin, 6)):
         if value > limit:
             print(f"FAIL measure {what} {value:.2f} over {limit}", flush=True)
             bad += 1
