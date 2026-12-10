@@ -43,12 +43,14 @@ def source_unchanged():
     # and the identity-file warning ending in LF (burrow#69), none of which moved
     # the pin, 4f5229a8e31c23d11831bc7ac81fda6c8de478cb8f3bf3029fa0b7ca0953ce5f: the
     # re-ping traffic routine (burrow#18); before it, aab6fbb1f260ea426ef515e7ce553026344e2efb97c4903755ebb79d2dbe7421.
-    # The transport's is its comments without internal ids (burrow#36); before it,
+    # The transport's is its reads ending where a packet ends, the packet opened where
+    # it was read (burrow#86); before it, 8d73ff15f47affb68683632bf62d637086b8f1c82d47eb6099e20e467fe2ff07:
+    # its comments without internal ids (burrow#36); before it,
     # b7838725154abf904eac49d7bbae22db1357dd40526f75002caf3e47e5367a98: the queued
     # PONG during its own exchange (burrow#55); before it,
     # fe698cf4d4481ec05bfd1546a3d1e09fb39844e0ee34995371c9b1900c0b0e89.
     expected={'src/burrow.lu':'6c75313675876021d4f297db4c955b34070054867d3c65f6394079dd9b6d713a',
-              'src/transport/transport.lu':'8d73ff15f47affb68683632bf62d637086b8f1c82d47eb6099e20e467fe2ff07'}
+              'src/transport/transport.lu':'5d44dd084dfc31446aa78122f56edda11c306a787dda39263a189d5c5be54347'}
     for name,want in expected.items():
         source=(ROOT/name).read_text()
         source=re.sub(r'^// rekey-meta helper begin\n.*?^// rekey-meta helper end\n\n','',source,flags=re.M|re.S)
