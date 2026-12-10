@@ -100,12 +100,15 @@ pub fn open_at(
     if total < 4 + tag_len() || buf.len - at < total {
         return mac_mismatch
     }
+    // Plant (do not merge): the packet copied out of the buffer first, as before burrow#86. It must turn
+    // src/recvcharge_test.lu red, and nothing else.
+    let sealed = buf[at..at + total]
     let n = nonce(seq)
-    let body_end = at + total - tag_len()
+    let body_end = total - tag_len()
     let otk = chacha20.block(k.main, 0, n)
-    let want = chacha20.poly1305(otk[0..32], buf[at..body_end])
-    if !wire.ct_eq(want, buf[body_end..at + total]) {
+    let want = chacha20.poly1305(otk[0..32], sealed[0..body_end])
+    if !wire.ct_eq(want, sealed[body_end..total]) {
         return mac_mismatch
     }
-    chacha20.stream_xor(k.main, 1, n, buf[at + 4..body_end])
+    chacha20.stream_xor(k.main, 1, n, sealed[4..body_end])
 }
