@@ -84,15 +84,28 @@ pub fn length(k: Keys, seq: int, enc: List[byte]) -> int {
 /// and returns its decrypted body: padding_length, payload, padding.
 /// `mac_mismatch` when the tag does not verify; nothing is decrypted then.
 pub fn open(k: Keys, seq: int, sealed: List[byte]) -> List[byte] ! refuse.Refusal {
-    if sealed.len < 4 + tag_len() {
+    open_at(k, seq, sealed, 0, sealed.len)
+}
+
+/// `open` on the `total` bytes of `buf` from `at`, read where they lie:
+/// the MAC and the cipher are handed their own ranges of `buf`, and the
+/// packet is not copied out first.
+pub fn open_at(
+    k: Keys,
+    seq: int,
+    buf: List[byte],
+    at: int,
+    total: int,
+) -> List[byte] ! refuse.Refusal {
+    if total < 4 + tag_len() || buf.len - at < total {
         return mac_mismatch
     }
     let n = nonce(seq)
-    let body_end = sealed.len - tag_len()
+    let body_end = at + total - tag_len()
     let otk = chacha20.block(k.main, 0, n)
-    let want = chacha20.poly1305(otk[0..32], sealed[0..body_end])
-    if !wire.ct_eq(want, sealed[body_end..sealed.len]) {
+    let want = chacha20.poly1305(otk[0..32], buf[at..body_end])
+    if !wire.ct_eq(want, buf[body_end..at + total]) {
         return mac_mismatch
     }
-    chacha20.stream_xor(k.main, 1, n, sealed[4..body_end])
+    chacha20.stream_xor(k.main, 1, n, buf[at + 4..body_end])
 }
