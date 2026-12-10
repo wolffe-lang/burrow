@@ -497,15 +497,17 @@ runs:
 | connect to the first byte, wall | 80.1 ms, 109.6 ms, 0.73x | 83.5 ms, 111.5 ms, 0.75x | 6x |
 | server CPU per login | 6.0 ms, 10.5 ms, 0.57x | 6.5 ms, 11.5 ms, 0.57x | 25x |
 | 64 MiB through `cat`, wall | 1.31 s, 0.83 s, 1.58x | 2.01 s, 0.39 s, 5.20x | 12x |
-| 64 MiB through `cat`, server CPU | 1.22 s, 0.47 s, 2.60x | 1.89 s, 0.22 s, 8.59x | 50x |
+| 64 MiB through `cat`, server CPU | 1.22 s, 0.47 s, 2.60x | 1.89 s, 0.22 s, 8.59x | 6x (50x then) |
 
 The login ratios agree between the takes. The transfer's do not: between
 them `sshd`'s own transfer went from 0.83 s to 0.39 s and burrowd's from
 1.31 s to 2.01 s, so on this machine the transfer ratio is not stable to
 better than about three times, and one take says little about it. The
-margins still hold across that spread: the worse take, 5.20x and 8.59x, is
-under half of each, and each margin is at least twice the top of the range
-the prediction gave (6x for the wall time, 20x for the CPU).
+margins of the time held across that spread: the worse take, 5.20x and 8.59x,
+was under half of each, and each margin was at least twice the top of the
+range the prediction gave (6x for the wall time, 20x for the CPU). The `cat`
+CPU margin is 6x since burrow#86, from that change's record, as a coarse guard
+against a return to trunk's cost only; the 8.59x above would fail it.
 
 The one-process build took 79.6 ms and 90.3 ms to the first byte and 5.0 ms
 and 5.5 ms of CPU a login, so the separate processes cost 1.01x and 0.93x in
