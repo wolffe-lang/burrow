@@ -492,13 +492,23 @@ to reproduce). Trunk pushes run
 it when CI, tools or pins change, and the nightly runs it always; a red
 nightly opens an issue.
 
-Every remote fetch of CI and the container (the base image, apt's lists and
-packages, the toolchain archives and the std, OpenSSH's tarball) is tried a
-bounded number of times with growing pauses, each try under a connect and a
-total time limit (`ci/fetch-retry`, and the same policy inline in
-`ci/oracle.Containerfile`). A fetch that still fails ends its step with
-`FAIL fetch of … failed after N tries`, and the Linux job's rows do not run
-after it.
+Every remote fetch of CI (the base image, the toolchain archives and the
+std, OpenSSH's tarball) is tried a bounded number of times with growing
+pauses, each try under a connect and a total time limit (`ci/fetch-retry`).
+A fetch that still fails ends its step with `FAIL fetch of … failed after N
+tries`, and the Linux job's rows do not run after it.
+
+The container image is built with no network. Every `.deb` it installs is
+named in `ci/oracle-inputs.lock` by the size and SHA512 Ubuntu's signed
+indexes give for it, and `ci/packages.txt` declares the image's whole
+package set: `tools/oracle-image` refuses a built image whose packages
+differ. Before a build, `ci/oracle-inputs` fetches the files into
+`ci/inputs/`, trying for each the files already there (the Actions cache),
+the archive's pool, which holds every version still current, Launchpad's
+librarian, which keeps every version ever published, and then Ubuntu's
+snapshot archive. A file is taken only at the lock's size and digest; a file
+no source gives ends the step with `FETCH-FAILURE`, exit 75, and no build
+starts.
 
 ## Releases
 
