@@ -5,6 +5,14 @@
 --save-cache` restores a valid archive or builds a cold image and saves it.
 `restore` is load-only: it cannot pull or build. Ordinary in-container calls
 use `ensure` without repeatedly saving/hashing a large archive.
+
+A cold build fetches nothing itself. ci/oracle-inputs first fetches every
+.deb ci/oracle-inputs.lock names into ci/inputs/debs/, by size and SHA512;
+a file no source gives ends this with exit 75, a fetch failure, and no build
+starts. The build then runs with no network, so its failure exits 1 and is
+never a fetch failure, and the built image must hold exactly the packages
+ci/packages.txt declares. The identity covers the recipe, the inputs lock,
+the fetcher, the apt snapshot the lock was read from, and the platform.
 """
 import argparse
 import hashlib
@@ -21,9 +29,15 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_ARCHIVE = 8 * 1024**3
+FETCH_FAILURE = 75
+FIELDS = ("identity", "recipe_sha256", "inputs_lock_sha256", "fetcher_sha256", "apt_snapshot", "platform", "image")
 
 
 class Invalid(Exception):
+    pass
+
+
+class FetchFailure(Exception):
     pass
 
 
@@ -60,8 +74,8 @@ def architecture(value):
 
 def contract():
     c = json.loads((ROOT / "ci/oracle-image-contract.json").read_text())
-    required = dict(schema=1, identity_domain="burrow-oracle-image-v1",
-                    identity_inputs=["recipe_sha256", "apt_snapshot", "platform"],
+    required = dict(schema=1, identity_domain="burrow-oracle-image-v2",
+                    identity_inputs=["recipe_sha256", "inputs_lock_sha256", "fetcher_sha256", "apt_snapshot", "platform"],
                     archive_format="docker-archive",
                     image_label="org.wolffe-lang.burrow.oracle-identity",
                     cache_directory="target/oracle-image-cache",
@@ -82,6 +96,8 @@ def identity(engine, c):
     if not isinstance(snapshot, str) or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", snapshot):
         raise Invalid("invalid apt snapshot")
     inputs = dict(recipe_sha256=digest(ROOT / "ci/oracle.Containerfile"),
+                  inputs_lock_sha256=digest(ROOT / "ci/oracle-inputs.lock"),
+                  fetcher_sha256=digest(ROOT / "ci/oracle-inputs"),
                   apt_snapshot=snapshot, platform=system + "/" + arch)
     key = hashlib.sha256(canonical(dict(domain=c["identity_domain"], schema=c["schema"], **inputs))).hexdigest()
     name = os.environ.get("BURROW_IMAGE", "localhost/burrow-oracle")
@@ -137,8 +153,7 @@ def cached(c, x):
     if metadata.stat().st_size > 65536:
         raise Invalid("oversized cache metadata")
     m = json.loads(metadata.read_text())
-    fields = ("identity", "recipe_sha256", "apt_snapshot", "platform", "image")
-    if any(m.get(k) != x[k] for k in fields) or m.get("schema") != c["schema"] or m.get("format") != c["archive_format"]:
+    if any(m.get(k) != x[k] for k in FIELDS) or m.get("schema") != c["schema"] or m.get("format") != c["archive_format"]:
         raise Invalid("cache metadata identity/platform/format mismatch")
     image_id(m.get("image_id"))
     size = archive.stat().st_size
@@ -174,6 +189,31 @@ def restore(engine, c, x):
     return actual
 
 
+def fetch_inputs():
+    log("fetching the inputs ci/oracle-inputs.lock names")
+    status = subprocess.run([sys.executable, "-I", str(ROOT / "ci/oracle-inputs"), "fetch",
+                             "--lock", str(ROOT / "ci/oracle-inputs.lock"), "--set", "oracle",
+                             "--out", str(ROOT / "ci/inputs")], cwd=ROOT, stdout=sys.stderr).returncode
+    if status == FETCH_FAILURE:
+        raise FetchFailure("no source gave every locked input; no build ran")
+    if status:
+        raise Invalid(f"ci/oracle-inputs exit={status}")
+
+
+def declared(engine, x):
+    """The built image's packages, held to ci/packages.txt; an image off the set is removed."""
+    listed = run(engine, ["run", "--rm", "--pull=never", "--network", "none", x["image"], "cat", "/oracle-packages.txt"],
+                 capture=True)
+    got = sorted("=".join(line.split(" ", 1)) for line in listed.splitlines() if line.strip())
+    want = sorted(line for line in (ROOT / "ci/packages.txt").read_text().splitlines()
+                  if line.strip() and not line.startswith("#"))
+    if got != want:
+        extra, missing = sorted(set(got) - set(want)), sorted(set(want) - set(got))
+        subprocess.run([engine, "rmi", x["image"]], cwd=ROOT, stdout=sys.stderr, stderr=sys.stderr)
+        raise Invalid(f"the built image's packages differ from ci/packages.txt: not declared {extra[:5]}, "
+                      f"declared but missing {missing[:5]} ({len(extra)} and {len(missing)})")
+
+
 def build(engine, c, x):
     recipe = ROOT / "ci/oracle.Containerfile"
     bases = re.findall(r"^FROM\s+(\S+)\s*$", recipe.read_text(), re.M)
@@ -188,11 +228,13 @@ def build(engine, c, x):
         if not re.fullmatch(r"[1-9][0-9]*[mg]", memory):
             raise Invalid("invalid BURROW_BUILD_MEMORY")
         limits = ["--memory", memory, "--memory-swap", memory]
-    run(engine, ["build", *limits, "--platform", x["platform"], "--build-arg", "SNAPSHOT=" + x["apt_snapshot"],
+    fetch_inputs()
+    run(engine, ["build", *limits, "--network=none", "--platform", x["platform"],
                  "--label", c["image_label"] + "=" + x["identity"], "-t", x["image"], "-f", str(recipe), str(ROOT / "ci")])
     actual = inspect(engine, c, x)
     if actual is None:
         raise Invalid("build did not produce the expected image")
+    declared(engine, x)
     log("built identity=" + x["identity"] + " image=" + actual)
     return actual
 
@@ -215,8 +257,7 @@ def save(engine, c, x, actual):
         size = temporary.stat().st_size
         if not 0 < size <= MAX_ARCHIVE:
             raise Invalid("saved archive is empty or too large")
-        fields = ("identity", "recipe_sha256", "apt_snapshot", "platform", "image")
-        m = {k: x[k] for k in fields}
+        m = {k: x[k] for k in FIELDS}
         m.update(schema=c["schema"], format=c["archive_format"], image_id=actual,
                  archive_bytes=size, archive_sha256=digest(temporary))
         fd, name = tempfile.mkstemp(prefix="metadata-", suffix=".json", dir=directory)
@@ -266,6 +307,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except FetchFailure as error:
+        print("FETCH-FAILURE oracle-image " + str(error), file=sys.stderr)
+        sys.exit(FETCH_FAILURE)
     except (Invalid, OSError, ValueError, KeyError, TypeError, AttributeError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print("FAIL oracle-image " + str(error), file=sys.stderr)
         sys.exit(1)

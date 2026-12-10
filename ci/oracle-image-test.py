@@ -48,6 +48,8 @@ if a[0]=="save":
                     ("config.json",json.dumps(image).encode()),("fake-image.json",json.dumps({"ref":ref,"image":image}).encode())):
    m=tarfile.TarInfo(name); m.size=len(data); t.addfile(m,io.BytesIO(data))
  finish()
+if a[0]=="rmi":
+ s["images"].pop(a[-1],None); finish()
 if a[0]=="load":
  with tarfile.open(a[a.index("-i")+1]) as t: data=json.load(t.extractfile("fake-image.json"))
  s["images"][data["ref"]]=data["image"]; finish()
@@ -200,6 +202,7 @@ def declared_set():
         assert "ci/packages.txt" in p.stderr, f"the declared set was not checked: {p.stderr!r}"
         x=f.identity()
         assert not (f.root/x["cache_path"]/"image.tar").exists(), "an image off the declared set was saved"
+        assert x["image"] not in f.data()["images"], "an image off the declared set was kept"
 
 
 def changed_platform():
