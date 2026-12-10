@@ -360,7 +360,9 @@ Three black-box findings shape B1:
 | `tools/vectorgen.py` | the independent vectors, regenerated and compared byte for byte |
 | `tools/oracle-probe` | what the pinned `sshd` offers, through the pinned `ssh -vvv` |
 | `tools/fetch-oracle`, `tools/in-container` | the pinned OpenSSH, built by digest in the pinned image |
-| `tools/oracle-image`, `ci/oracle-image-contract.json` | one recipe/snapshot/platform identity for the image tag and saved-image cache; verified archive digest, image id, label and platform; warm restore never pulls or builds |
+| `tools/oracle-image`, `ci/oracle-image-contract.json` | one recipe/inputs/snapshot/platform identity for the image tag and saved-image cache; a cold build fetches the locked inputs first, builds with no network and is held to `ci/packages.txt`; verified archive digest, image id, label and platform; warm restore never pulls or builds |
+| `ci/oracle-inputs`, `ci/oracle-inputs.lock`, `ci/packages.txt` | every `.deb` the image installs, by size and SHA512 from Ubuntu's signed indexes, fetched from the cache, the archive's pool, Launchpad's librarian or the snapshot; the image's declared package set |
+| `ci/oracle-inputs-test.py` | the fetcher against stand-in sources (order, wrong bytes, bounds, rounds); the lock, the declared set, the offline recipe and the wiring |
 | `ci/oracle-image-test.py`, `ci/oracle-image-engine-test.py` | hermetic identity/invalidation/corruption rows; real load with pull/build denied, offline probes and unchanged oracle binary digests |
 | `tools/oracle-assets`, `ci/oracle-assets-contract.json` | a host-readable archive of the verified compiler/std and complete installed oracle; full inventory, confined paths/links and preserved modes; restored inside the image and checked against the same pins |
 | `ci/oracle-assets-test.py`, `ci/oracle-assets-engine-test.py` | unreadable-file, complete-helper, cold/warm, identity, corruption/path, no-row-data and failed-save controls; real installed-file ownership fixture and archive round-trip |
