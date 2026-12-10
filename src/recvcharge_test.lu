@@ -1,0 +1,174 @@
+//! member: false
+
+// The receive path makes each of its lists once. For data messages of
+// 4 KiB and 1 KiB, opening the sealed packet is held, less what
+// PROTOCOL.chacha20poly1305 makes the open ask of chacha20 (with the
+// lists those calls take), to one list of the payload; and the channel
+// layer's handling of the message to one list of the data. Each is held
+// as the difference between the two sizes, so a size's fixed lists cancel,
+// and in the same lane: the charge's units differ by lane. At most one
+// list: lupin charges nothing for a slice, so it reads under the bound
+// with or without the copies, and the bound bites on the checked machine
+// and natively. Opening and handling one 4 KiB message are printed as a
+// reading.
+use std.mem.budget
+use std.x.crypto.chacha20
+use chachapoly
+use channel
+use packet
+use wire
+
+fn bytes(n: int) -> List[byte] {
+    var d = List[byte]()
+    (mut d).reserve(n)
+    while d.len < n {
+        (mut d).push((d.len * 7 % 251) as byte)
+    }
+    d
+}
+
+fn material() -> List[byte] {
+    var m = List[byte]()
+    while m.len < 64 {
+        (mut m).push(m.len as byte)
+    }
+    m
+}
+
+fn keyed() -> packet.Direction {
+    var d = packet.plain()
+    packet.take_keys(mut d, material(), true)
+    d
+}
+
+fn data_msg(n: int) -> List[byte] {
+    var m = List[byte]()
+    (mut m).reserve(9 + n)
+    wire.put_u8(mut m, 94)
+    wire.put_u32(mut m, 0)
+    wire.put_string(mut m, bytes(n))
+    m
+}
+
+// One data message of `n` bytes, sealed as the first packet of a keyed
+// direction.
+fn sealed(n: int) -> List[byte] {
+    let m = data_msg(n)
+    var pad = List[byte]()
+    while pad.len < packet.pad_len(m.len, true) {
+        (mut pad).push(0 as byte)
+    }
+    var d = keyed()
+    packet.seal(mut d, m, pad) else List[byte]()
+}
+
+// One list of `n` bytes, reserved and filled.
+fn once(n: int) -> int {
+    let r = region()
+    in r {
+        var l = List[byte]()
+        (mut l).reserve(n)
+        while l.len < n {
+            (mut l).push(7 as byte)
+        }
+    }
+    budget.charged(r)
+}
+
+fn opened_len(w: List[byte]) -> int {
+    var d = keyed()
+    let o = packet.open(mut d, w, 0) else {
+        return -1
+    }
+    o.payload.len
+}
+
+// The charge of opening `w`, and the payload's length.
+fn open_charge(w: List[byte]) -> List[int] {
+    let r = region()
+    var n = 0
+    in r {
+        n = opened_len(w)
+    }
+    var out = List[int]()
+    (mut out).push(budget.charged(r))
+    (mut out).push(n)
+    out
+}
+
+// What opening `w` asks of chacha20, with the lists it hands each call:
+// the length under K_1 (its 4 bytes), the Poly1305 key from K_2's block 0,
+// the tag over the encrypted length and body, and the body under K_2 from
+// counter 1. keyed() is made here too, as opened_len makes it.
+fn open_parts(w: List[byte]) -> int {
+    let k = chachapoly.keys(material())
+    let r = region()
+    in r {
+        let d = keyed()
+        let n = chachapoly.nonce(d.seq)
+        let len = chacha20.stream_xor(k.header, 0, n, w[0..4])
+        let otk = chacha20.block(k.main, 0, n)
+        let tag = chacha20.poly1305(otk[0..32], w[0..w.len - 16])
+        let body = chacha20.stream_xor(k.main, 1, n, w[4..w.len - 16])
+        assert(len.len + tag.len + body.len == w.len - 16 + 4 + 16 - 4)
+    }
+    budget.charged(r)
+}
+
+fn chan() -> channel.Chan {
+    var ch = channel.new()
+    ch.peer = 0
+    ch.opened = true
+    ch.lwin = 2097152
+    ch
+}
+
+fn on_len(m: List[byte]) -> int {
+    var ch = chan()
+    let s = channel.on(mut ch, m) else {
+        return -1
+    }
+    s.out.len
+}
+
+// The charge of the channel layer's handling of `m`, and the data's length.
+fn on_charge(m: List[byte]) -> List[int] {
+    let r = region()
+    var n = 0
+    in r {
+        n = on_len(m)
+    }
+    var out = List[int]()
+    (mut out).push(budget.charged(r))
+    (mut out).push(n)
+    out
+}
+
+fn main() {
+    var ok = true
+    // Opening: (open - parts) at 4 KiB less the same at 1 KiB, against one
+    // payload list at each size.
+    let big = sealed(4096)
+    let small = sealed(1024)
+    let ob = open_charge(big)
+    let os = open_charge(small)
+    assert(ob[1] == 4105 && os[1] == 1033)
+    let open_more = ob[0] - open_parts(big) - (os[0] - open_parts(small))
+    let payload_more = once(ob[1]) - once(os[1])
+    print(
+        "open: 4 KiB charged {ob[0]}, 1 KiB {os[0]}; past chacha20's calls the 4 KiB packet adds {open_more}, one payload list adds {payload_more}",
+    )
+    ok = open_more <= payload_more && ok
+    // The channel layer: the same difference, against one data list.
+    let cb = on_charge(data_msg(4096))
+    let cs = on_charge(data_msg(1024))
+    assert(cb[1] == 4096 && cs[1] == 1024)
+    let on_more = cb[0] - cs[0]
+    let data_more = once(4096) - once(1024)
+    print(
+        "channel: 4 KiB charged {cb[0]}, 1 KiB {cs[0]}; the 4 KiB message adds {on_more}, one data list adds {data_more}",
+    )
+    ok = on_more <= data_more && ok
+    print("reading: opening one 4 KiB data message {ob[0]}, handling it {cb[0]}")
+    assert(ok, "recvcharge: a receive-path list is made more than once")
+}
