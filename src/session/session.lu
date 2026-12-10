@@ -616,6 +616,13 @@ pub fn run(
     }
     while !channel.done(ch) && !flow.quit && flow.ended == 0 {
         region turn {
+            // Plant (do not merge): a 1,200,000-byte list made in one allocation every turn, 40 KiB of it
+            // written. It must turn faults-client red, and nothing else.
+            var spare = List[byte]()
+            (mut spare).reserve(1200000)
+            while spare.len < 40960 {
+                (mut spare).push(0 as byte)
+            }
             turn_once(mut c, mut ch, plan, mut flow)?
         }
     }
