@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "identity_domain": "burrow-oracle-image-v1",
-  "identity_inputs": ["recipe_sha256", "apt_snapshot", "platform"],
+  "identity_domain": "burrow-oracle-image-v2",
+  "identity_inputs": ["recipe_sha256", "inputs_lock_sha256", "fetcher_sha256", "apt_snapshot", "platform"],
   "archive_format": "docker-archive",
   "image_label": "org.wolffe-lang.burrow.oracle-identity",
   "cache_directory": "target/oracle-image-cache",
