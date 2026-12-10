@@ -1,0 +1,207 @@
+//! member: false
+
+// The send path makes each of its lists once, at its length. For a 4 KiB
+// channel data message, each builder's region charge is held equal to one
+// list of its output's length, reserved and filled, in the same lane: the
+// charge's units differ by lane, so only the relation is held. The seal is
+// held after what PROTOCOL.chacha20poly1305 makes it ask of chacha20,
+// measured with the same arguments. The send path's and the open's
+// charges are printed as a reading. The checked machine runs out of steps
+// on a 16 KiB message, so the row runs at 4 KiB; given the one argument
+// 32768 (burrow's largest message) the native program prints the reading
+// at that size.
+use std.env
+use std.mem.budget
+use std.x.crypto.chacha20
+use chachapoly
+use channel
+use packet
+use schannel
+
+struct Took {
+    charged: int,
+    len: int,
+}
+
+fn data(n: int) -> List[byte] {
+    var d = List[byte]()
+    (mut d).reserve(n)
+    while d.len < n {
+        (mut d).push((d.len * 7 % 251) as byte)
+    }
+    d
+}
+
+fn material() -> List[byte] {
+    var m = List[byte]()
+    while m.len < 64 {
+        (mut m).push(m.len as byte)
+    }
+    m
+}
+
+fn keyed() -> packet.Direction {
+    var d = packet.plain()
+    packet.take_keys(mut d, material(), true)
+    d
+}
+
+fn padding(n: int) -> List[byte] {
+    var pad = List[byte]()
+    while pad.len < packet.pad_len(n, true) {
+        (mut pad).push(0 as byte)
+    }
+    pad
+}
+
+fn server_chan() -> schannel.Chan {
+    var ch = schannel.new()
+    ch.peer = 0
+    ch.rwin = 2097152
+    ch.rmax = 32768
+    ch
+}
+
+fn client_chan() -> channel.Chan {
+    var ch = channel.new()
+    ch.peer = 0
+    ch.rwin = 2097152
+    ch.rmax = 32768
+    ch
+}
+
+// One list of `n` bytes, reserved and filled: the least an output of `n`
+// bytes can be charged.
+fn once(n: int) -> int {
+    let r = region()
+    in r {
+        var l = List[byte]()
+        (mut l).reserve(n)
+        while l.len < n {
+            (mut l).push(7 as byte)
+        }
+    }
+    budget.charged(r)
+}
+
+fn server_msg(stream: int, d: List[byte]) -> Took {
+    var ch = server_chan()
+    let r = region()
+    var n = 0
+    in r {
+        n = schannel.data_msg(mut ch, stream, d).len
+    }
+    Took { charged: budget.charged(r), len: n }
+}
+
+fn client_msg(d: List[byte]) -> Took {
+    var ch = client_chan()
+    let r = region()
+    var n = 0
+    in r {
+        n = channel.data_msg(mut ch, d).len
+    }
+    Took { charged: budget.charged(r), len: n }
+}
+
+fn framed(payload: List[byte], pad: List[byte]) -> Took {
+    let r = region()
+    var n = 0
+    in r {
+        n = packet.frame(payload, pad).len
+    }
+    Took { charged: budget.charged(r), len: n }
+}
+
+fn sealed(k: chachapoly.Keys, f: List[byte]) -> Took {
+    let r = region()
+    var n = 0
+    in r {
+        n = chachapoly.seal(k, 3, f).len
+    }
+    Took { charged: budget.charged(r), len: n }
+}
+
+// What a seal of `f` asks of chacha20: the length under K_1, the rest
+// under K_2 from counter 1, the Poly1305 key from K_2's block 0, and a tag
+// over the encrypted frame (the frame's own bytes stand in: same length).
+fn seal_parts(k: chachapoly.Keys, f: List[byte]) -> int {
+    let r = region()
+    in r {
+        let n = chachapoly.nonce(3)
+        let a = chacha20.stream_xor(k.header, 0, n, f[0..4])
+        let b = chacha20.stream_xor(k.main, 1, n, f[4..f.len])
+        let otk = chacha20.block(k.main, 0, n)
+        let tag = chacha20.poly1305(otk[0..32], f)
+        assert(a.len + b.len + tag.len == f.len + 16)
+    }
+    budget.charged(r)
+}
+
+// The server's send half for one message: the data message, then the
+// packet sealed.
+fn send_path(d: List[byte]) -> Took {
+    var ch = server_chan()
+    let r = region()
+    var n = 0
+    in r {
+        var dir = keyed()
+        let m = schannel.data_msg(mut ch, 0, d)
+        let s = packet.seal(mut dir, m, padding(m.len)) else List[byte]()
+        n = s.len
+    }
+    Took { charged: budget.charged(r), len: n }
+}
+
+fn opened_len(sealed: List[byte]) -> int {
+    var dir = keyed()
+    let o = packet.open(mut dir, sealed, 0) else {
+        return -1
+    }
+    o.payload.len
+}
+
+fn open_path(sealed: List[byte]) -> Took {
+    let r = region()
+    var n = 0
+    in r {
+        n = opened_len(sealed)
+    }
+    Took { charged: budget.charged(r), len: n }
+}
+
+fn held(what: str, t: Took, parts: int) -> bool {
+    let one = once(t.len)
+    print(
+        "{what}: {t.len} bytes, charged {t.charged}, less its parts {t.charged - parts}, one list {one}",
+    )
+    t.charged - parts == one
+}
+
+fn main() {
+    let args = env.args()
+    let size = if args.len == 1 && args[0] == "32768" then 32768 else 4096
+    let d = data(size)
+    var ok = true
+    ok = held("server data message", server_msg(0, d), 0) && ok
+    ok = held("server extended data message", server_msg(1, d), 0) && ok
+    ok = held("client data message", client_msg(d), 0) && ok
+    var ch = server_chan()
+    let m = schannel.data_msg(mut ch, 0, d)
+    let pad = padding(m.len)
+    assert(m[0] as int == 94 && m.len == 9 + size)
+    ok = held("frame", framed(m, pad), 0) && ok
+    let k = chachapoly.keys(material())
+    let f = packet.frame(m, pad)
+    assert(f.len == 5 + m.len + pad.len && (f.len - 4) % 8 == 0)
+    ok = held("seal", sealed(k, f), seal_parts(k, f)) && ok
+    // The reading: the server's send half and the open of what it sent.
+    let send = send_path(d)
+    var dir = keyed()
+    let wire_bytes = packet.seal(mut dir, m, pad) else List[byte]()
+    assert(send.len == f.len + 16 && wire_bytes.len == f.len + 16)
+    let open = open_path(wire_bytes)
+    assert(open.len == m.len)
+    print("reading at {size}: send path {send.charged}, open {open.charged}")
+    assert(ok, "sendcharge: a send-path list is made more than once")
+}
