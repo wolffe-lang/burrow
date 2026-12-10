@@ -117,6 +117,8 @@ def get(url, file_deadline, read_seconds):
             raise TimeoutError('the per-file limit')
         return min(read_seconds, left)
     for _ in range(10):
+        if urllib.parse.urlsplit(url).hostname == 'snapshot.ubuntu.com':
+            raise urllib.error.URLError('snapshot.ubuntu.com is blocked in this proof')
         req = urllib.request.Request(url, headers={'User-Agent': 'oracle-inputs'})
         try:
             r = _OPENER.open(req, timeout=wait())
