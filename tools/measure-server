@@ -18,8 +18,14 @@ note's (B)), all with one host key and one account:
   rounds of a few logins: both spend the hash, burrowd one fork more.
 
 The ratios are held to the prediction's margins (login wall 6x, login CPU
-25x, cat wall 12x, cat CPU 50x, password login wall 3x, burrowd over sshd);
+25x, cat wall 12x, cat CPU 6x, password login wall 3x, burrowd over sshd);
 burrowd over (B) is reported. A perf step: run it with nothing beside it (the timed-rows rule).
+
+The cat CPU margin is a coarse guard against a return to trunk's cost only.
+It was 50x until burrow#86, whose record read 4.75x for its head and 11.44x
+for trunk 56cfdd8 on a quiet x86-64 Linux machine; the margin is the head's
+ratio times 1.25, rounded up to a half. burrow#86 did not change burrowd's
+CPU, and this margin holds no gain.
 """
 import argparse
 import os
@@ -36,7 +42,7 @@ from serverlib import USER  # noqa: E402
 ROOT = oraclelib.ROOT
 WORK = ROOT / "target" / "measure-server"
 TICK = os.sysconf("SC_CLK_TCK")
-MARGINS = {"login wall": 6.0, "login cpu": 25.0, "cat wall": 12.0, "cat cpu": 50.0, "password login wall": 3.0}
+MARGINS = {"login wall": 6.0, "login cpu": 25.0, "cat wall": 12.0, "cat cpu": 6.0, "password login wall": 3.0}
 
 
 def children_cpu(pid):
