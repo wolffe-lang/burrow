@@ -105,6 +105,7 @@ pub fn pad_len(n: int, sealed: bool) -> int {
 pub fn frame(payload: List[byte], padding: List[byte]) -> List[byte] {
     assert(padding.len >= 4 && padding.len <= 255, "packet: 4 to 255 padding bytes")
     var out = List[byte]()
+    (mut out).reserve(5 + payload.len + padding.len)
     wire.put_u32(mut out, 1 + payload.len + padding.len)
     (mut out).push(padding.len as byte)
     wire.put_raw(mut out, payload)
