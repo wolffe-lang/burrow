@@ -74,12 +74,12 @@ jobs:
     needs: plan
     if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix') || contains(github.event.pull_request.labels.*.name, 'ci') || contains(github.event.pull_request.labels.*.name, 'release-matrix')) && (contains(fromJSON(needs.plan.outputs.jobs || '[]'), 'linux')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       BURROW_ENGINE: docker
     steps:
       - uses: actions/checkout@v4
-      - name: Identify the pinned recipe, snapshot and engine platform
+      - name: Identify the pinned recipe, inputs, snapshot and engine platform
         id: oracle-image-identity
         run: tools/oracle-image identity --github-output "$GITHUB_OUTPUT"
       - name: Restore the exact oracle-image archive
@@ -88,7 +88,15 @@ jobs:
         with:
           path: ${{ steps.oracle-image-identity.outputs.cache_path }}
           key: ${{ steps.oracle-image-identity.outputs.cache_key }}
+      - name: Restore the oracle image's inputs
+        id: oracle-inputs-cache
+        if: ${{ steps.oracle-image-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ci/inputs
+          key: burrow-oracle-inputs-${{ hashFiles('ci/oracle-inputs.lock') }}
       - name: Load and verify the archive, or build and save a cold image
+        timeout-minutes: 40
         run: tools/oracle-image ensure --save-cache
       - name: Save a cold image before running the suites
         if: ${{ steps.oracle-image-cache.outputs.cache-hit != 'true' }}
@@ -96,6 +104,12 @@ jobs:
         with:
           path: ${{ steps.oracle-image-identity.outputs.cache_path }}
           key: ${{ steps.oracle-image-identity.outputs.cache_key }}
+      - name: Save the oracle image's inputs for later runs
+        if: ${{ !cancelled() && steps.oracle-image-cache.outputs.cache-hit != 'true' && steps.oracle-inputs-cache.outputs.cache-hit != 'true' && hashFiles('ci/inputs/sources.txt') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ci/inputs
+          key: burrow-oracle-inputs-${{ hashFiles('ci/oracle-inputs.lock') }}
       - name: Identify the pinned staged-asset archive
         id: oracle-assets-identity
         run: tools/oracle-assets identity --github-output "$GITHUB_OUTPUT"

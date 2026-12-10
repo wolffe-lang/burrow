@@ -71,12 +71,13 @@ jobs:
     needs: plan
     if: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-matrix') || contains(github.event.pull_request.labels.*.name, 'ci') || contains(github.event.pull_request.labels.*.name, 'release-matrix')) && (contains(fromJSON(needs.plan.outputs.jobs || '[]'), 'linux')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The image step's 40 minutes, plus 50 for the suites (about 30 on a warm image).
+    timeout-minutes: 90
     env:
       BURROW_ENGINE: docker
     steps:
       - uses: actions/checkout@v4
-      - name: Identify the pinned recipe, snapshot and engine platform
+      - name: Identify the pinned recipe, inputs, snapshot and engine platform
         id: oracle-image-identity
         run: tools/oracle-image identity --github-output "$GITHUB_OUTPUT"
       - name: Restore the exact oracle-image archive
@@ -85,7 +86,21 @@ jobs:
         with:
           path: ${{ steps.oracle-image-identity.outputs.cache_path }}
           key: ${{ steps.oracle-image-identity.outputs.cache_key }}
+      # Only a build needs the inputs: every .deb the image installs, by the lock's
+      # digest, from this cache or else the archive's pool, Launchpad's librarian or
+      # the snapshot archive.
+      - name: Restore the oracle image's inputs
+        id: oracle-inputs-cache
+        if: ${{ steps.oracle-image-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ci/inputs
+          key: burrow-oracle-inputs-${{ hashFiles('ci/oracle-inputs.lock') }}
+      # The inputs' fetch is bounded at 30 minutes (ci/oracle-inputs) and ends in
+      # FETCH-FAILURE, exit 75, when no source gives a file; the build after it has no
+      # network. 40 minutes covers both.
       - name: Load and verify the archive, or build and save a cold image
+        timeout-minutes: 40
         run: tools/oracle-image ensure --save-cache
       - name: Save a cold image before running the suites
         if: ${{ steps.oracle-image-cache.outputs.cache-hit != 'true' }}
@@ -93,6 +108,14 @@ jobs:
         with:
           path: ${{ steps.oracle-image-identity.outputs.cache_path }}
           key: ${{ steps.oracle-image-identity.outputs.cache_key }}
+      # A completed set (sources.txt is written only then) is kept even when the build
+      # that follows fails, so the next try fetches nothing.
+      - name: Save the oracle image's inputs for later runs
+        if: ${{ !cancelled() && steps.oracle-image-cache.outputs.cache-hit != 'true' && steps.oracle-inputs-cache.outputs.cache-hit != 'true' && hashFiles('ci/inputs/sources.txt') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ci/inputs
+          key: burrow-oracle-inputs-${{ hashFiles('ci/oracle-inputs.lock') }}
       - name: Identify the pinned staged-asset archive
         id: oracle-assets-identity
         run: tools/oracle-assets identity --github-output "$GITHUB_OUTPUT"
