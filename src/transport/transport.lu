@@ -156,6 +156,7 @@ pub struct Conn {
     opts: Options,
     inbuf: List[byte],
     inpos: int,
+    next_read: int,
     tx: packet.Direction,
     rx: packet.Direction,
     pool: entropy.Source,
@@ -255,6 +256,7 @@ pub fn dial(opts: Options) -> Conn ! refuse.Refusal {
         opts: copy opts,
         inbuf: List[byte](),
         inpos: 0,
+        next_read: 65536,
         tx: packet.plain(),
         rx: packet.plain(),
         pool: entropy.system(),
@@ -316,9 +318,9 @@ fn compact(mut c: Conn) {
     c.inpos = 0
 }
 
-fn fill(mut c: Conn) -> () ! refuse.Refusal {
-    compact(mut c)
-    let got = net.read_bytes(mut c.sock, 65536) else |e| match e {
+// One read of at most `max` bytes.
+fn read_some(mut c: Conn, max: int) -> List[byte] ! refuse.Refusal {
+    net.read_bytes(mut c.sock, max) else |e| match e {
         closed => {
             note(mut c, "the server closed the connection")
             return closed
@@ -331,9 +333,26 @@ fn fill(mut c: Conn) -> () ! refuse.Refusal {
             return io
         },
     }
-    for b in got {
-        (mut c.inbuf).push(b)
+}
+
+// Appends `got` from `from` to the input buffer, a byte at a time.
+fn keep(mut c: Conn, got: List[byte], from: int) {
+    var i = from
+    while i < got.len {
+        (mut c.inbuf).push(got[i])
+        i += 1
     }
+}
+
+// One read of at most `max` bytes, appended to the input buffer.
+fn fill_upto(mut c: Conn, max: int) -> () ! refuse.Refusal {
+    compact(mut c)
+    let got = read_some(mut c, max)?
+    keep(mut c, got, 0)
+}
+
+fn fill(mut c: Conn) -> () ! refuse.Refusal {
+    fill_upto(mut c, 65536)?
 }
 
 fn send_raw(mut c: Conn, bytes: List[byte]) -> () ! refuse.Refusal {
@@ -365,6 +384,32 @@ fn buffered_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
         return List[byte]()
     }
     c.inpos += o.used
+    accepted(mut c, take o)
+}
+
+// Nothing is buffered: one read of about one packet, and the packet opened
+// where the read put it; only what follows it is kept in the input buffer.
+// A bulk copy's packets are all one size, so asking for the last large
+// packet's size ends each read where a packet ends and almost nothing is
+// kept.
+fn direct_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
+    compact(mut c)
+    let got = read_some(mut c, c.next_read)?
+    note(mut c, "a packet from the server, sequence number {c.rx.seq}")
+    let o = packet.open(mut c.rx, got, 0)?
+    if !o.complete {
+        keep(mut c, got, 0)
+        return List[byte]()
+    }
+    keep(mut c, got, o.used)
+    accepted(mut c, take o)
+}
+
+// A whole packet's payload, checked, for the layer above.
+fn accepted(mut c: Conn, take o: packet.Opened) -> List[byte] ! refuse.Refusal {
+    if o.used >= 16384 {
+        c.next_read = o.used
+    }
     if o.payload.len == 0 {
         note(mut c, "a packet with an empty payload")
         return malformed
@@ -383,7 +428,16 @@ fn read_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
         if p.len > 0 {
             return p
         }
-        fill(mut c)?
+        if c.inpos == c.inbuf.len {
+            let q = direct_packet(mut c)?
+            if q.len > 0 {
+                return q
+            }
+        } else {
+            // Part of a packet is buffered: read no more than its rest.
+            let need = packet.missing(c.rx, c.inbuf, c.inpos)
+            fill_upto(mut c, if need > 0 then need else 65536)?
+        }
     }
 }
 
@@ -990,6 +1044,7 @@ pub fn adopt(take sock: net.Socket, opts: Options, signer: Signer) -> Conn ! ref
         opts: copy opts,
         inbuf: List[byte](),
         inpos: 0,
+        next_read: 65536,
         tx: packet.plain(),
         rx: packet.plain(),
         pool: entropy.system(),
