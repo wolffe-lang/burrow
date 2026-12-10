@@ -23,6 +23,9 @@ fn main() {
     assert(wire.read_bool(mut r) else false)
     assert((wire.read_utf8(mut r) else "") == "testing")
     assert(wire.at_end(r))
+    // The same uint32 read where it lies, at the start and past a byte.
+    assert(wire.u32_at(out, 0) == 699921578)
+    assert(wire.u32_at(out, 4) == 1 && wire.u32_at(out, 5) == 256)
     // A truncated value is `short`; a boolean of 7 is true (§5).
     var t = wire.reader(wire.unhex("000000") else List[byte]())
     let short_u32 = wire.read_u32(mut t) else |e| match e {

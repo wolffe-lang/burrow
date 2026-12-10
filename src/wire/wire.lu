@@ -54,6 +54,12 @@ pub fn read_bool(mut r: Reader) -> bool ! {short} {
     v != 0
 }
 
+/// The uint32 at `at` in `b`, big-endian, read where it lies (the caller
+/// has checked that 4 bytes are there).
+pub fn u32_at(b: List[byte], at: int) -> int {
+    b[at] as int * 16777216 + b[at + 1] as int * 65536 + b[at + 2] as int * 256 + b[at + 3] as int
+}
+
 /// A uint32, big-endian.
 pub fn read_u32(mut r: Reader) -> int ! {short} {
     if r.pos + 4 > r.data.len {
