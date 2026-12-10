@@ -39,6 +39,7 @@ if a[0]=="build":
  s["images"][ref]={"Id":hashlib.sha256(json.dumps(a).encode()).hexdigest(),"Os":osname,"Architecture":arch,"Config":{"Labels":labels}}
  finish()
 if a[0]=="run":
+ if a[-1]=="/oracle-packages.txt" and any(x in s["images"] for x in a): print(s.get("packages","x 1")); finish()
  finish(0 if any(x in s["images"] for x in a) else 92)
 if a[0]=="save":
  ref=a[-1]; out=pathlib.Path(a[a.index("-o")+1]); image=s["images"][ref]
@@ -63,9 +64,16 @@ class Fixture:
         for name in ("tools","ci","home","tmp"):
             (self.root/name).mkdir()
         for name in ("tools/in-container","tools/oracle-image","ci/oracle-image-contract.json",
-                     "ci/oracle.Containerfile","burrow-oracle.toml"):
+                     "ci/oracle.Containerfile","burrow-oracle.toml","ci/oracle-inputs"):
             p=ROOT/name
             if p.exists(): shutil.copyfile(p,self.root/name)
+        # One locked stand-in input, already fetched (a warm inputs cache); its sources are nowhere, so a
+        # missing file is a fetch failure at once and nothing leaves the machine. The image holds `x 1`.
+        deb=b"a stand-in package\n"
+        (self.root/"ci/oracle-inputs.lock").write_text("oracle http://127.0.0.1:9/ubuntu/20261101T000000Z/pool/main/x/x/x_1_amd64.deb x_1_amd64.deb %d SHA512:%s\n"%(len(deb),__import__("hashlib").sha512(deb).hexdigest()))
+        (self.root/"ci/packages.txt").write_text("x=1\n")
+        (self.root/"ci/inputs/debs").mkdir(parents=True)
+        (self.root/"ci/inputs/debs/x_1_amd64.deb").write_bytes(deb)
         # Only the executable invoked after -- is run; no fetch/network here.
         (self.root/"ci/fetch-retry").write_text('import subprocess,sys\nsys.exit(subprocess.call(sys.argv[sys.argv.index("--")+1:]))\n')
         self.engine=self.root/"engine"
@@ -74,7 +82,9 @@ class Fixture:
         self.state.write_text(json.dumps(dict(platform="linux/amd64",images={},calls=[])))
         self.env={"PATH":os.environ.get("PATH","/usr/bin:/bin"),"HOME":str(self.root/"home"),
                   "TMPDIR":str(self.root/"tmp"),"SHELL":"/bin/sh","LC_ALL":"C",
-                  "BURROW_ENGINE":str(self.engine),"FAKE_ENGINE_STATE":str(self.state)}
+                  "BURROW_ENGINE":str(self.engine),"FAKE_ENGINE_STATE":str(self.state),
+                  "ORACLE_INPUTS_ARCHIVE":"http://127.0.0.1:9/","ORACLE_INPUTS_LIBRARIAN":"http://127.0.0.1:9/",
+                  "ORACLE_INPUTS_PAUSE":"0","ORACLE_INPUTS_BUDGET":"20","ORACLE_INPUTS_FILE_SECONDS":"2"}
     def __enter__(self): return self
     def __exit__(self,*args): self.temp.cleanup()
     def data(self): return json.loads(self.state.read_text())
@@ -97,6 +107,7 @@ def identity():
         assert x["image"].endswith(":"+x["identity"])
         assert x["cache_key"].endswith(x["identity"])
         assert x["recipe_sha256"] and x["apt_snapshot"]=="20261101T000000Z"
+        assert x["inputs_lock_sha256"] and x["fetcher_sha256"], "identity does not cover the inputs lock and the fetcher"
         f.set(docker=True)
         assert f.identity()==x, "Docker and Podman disagree on the normalized platform"
         output=f.root/"github-output"
@@ -149,6 +160,46 @@ def changed_snapshot():
         builds=f.builds()
         assert len(builds)==2, f"snapshot-only change reused stale image: builds={len(builds)} calls={f.data()['calls']}"
         assert builds[0][builds[0].index("-t")+1]!=builds[1][builds[1].index("-t")+1]
+
+
+def changed_input(name):
+    with Fixture() as f:
+        f.container()
+        p=f.root/name; p.write_text(p.read_text()+"\n# input mutation\n")
+        f.container()
+        builds=f.builds()
+        assert len(builds)==2, f"{name}-only change reused stale image: builds={len(builds)}"
+        assert builds[0][builds[0].index("-t")+1]!=builds[1][builds[1].index("-t")+1]
+
+
+def changed_lock(): changed_input("ci/oracle-inputs.lock")
+
+
+def changed_fetcher(): changed_input("ci/oracle-inputs")
+
+
+def inputs_first():
+    with Fixture() as f:
+        p=f.helper("ensure")
+        builds=f.builds()
+        assert len(builds)==1 and "--network=none" in builds[0], f"the build is not offline: {builds}"
+        assert (f.root/"ci/inputs/sources.txt").is_file(), "the inputs were not fetched before the build"
+        assert p.stdout.splitlines()==[f.identity()["image"]], f"ensure's stdout is not the image alone: {p.stdout!r}"
+    with Fixture() as f:
+        (f.root/"ci/inputs/debs/x_1_amd64.deb").unlink()
+        p=f.helper("ensure",ok=False)
+        assert p.returncode==75, f"a fetch failure is not exit 75: {p.returncode}"
+        assert "FETCH-FAILURE" in p.stderr, "the fetch failure is not named"
+        assert not f.builds(), "a build ran after a fetch failure"
+
+
+def declared_set():
+    with Fixture() as f:
+        f.set(packages="x 2")
+        p=f.helper("ensure","--save-cache",ok=False)
+        assert "ci/packages.txt" in p.stderr, f"the declared set was not checked: {p.stderr!r}"
+        x=f.identity()
+        assert not (f.root/x["cache_path"]/"image.tar").exists(), "an image off the declared set was saved"
 
 
 def changed_platform():
@@ -207,7 +258,9 @@ def wiring():
 def main():
     rows=[("oracle-image-identity",identity),("oracle-cache-cold",cold),("oracle-cache-warm-offline",warm),
           ("oracle-cache-recipe-change",changed_recipe),("oracle-cache-snapshot-change",changed_snapshot),
-          ("oracle-cache-platform-change",changed_platform),("oracle-cache-corrupt-or-wrong-image",corrupt),
+          ("oracle-cache-lock-change",changed_lock),("oracle-cache-fetcher-change",changed_fetcher),
+          ("oracle-cache-platform-change",changed_platform),("oracle-build-inputs-first",inputs_first),
+          ("oracle-build-declared-set",declared_set),("oracle-cache-corrupt-or-wrong-image",corrupt),
           ("oracle-cache-oracle-digests",oracle_digests),("oracle-cache-wiring",wiring)]
     contract=json.loads((ROOT/"ci/oracle-image-contract.json").read_text())
     assert [name for name,_ in rows]==contract["required_rows"]

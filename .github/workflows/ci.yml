@@ -63,6 +63,7 @@ jobs:
       - run: python3 -I ci/tiers-test.py
       - run: python3 -I ci/fetch-retry-test.py
       - run: python3 -I ci/oracle-image-test.py
+      - run: python3 -I ci/oracle-inputs-test.py
       - run: python3 -I ci/oracle-assets-test.py
       - run: python3 -I tools/vectorgen.py --check src/kexvec/kexvec.lu
       - run: python3 -I tools/nistvec.py --check ci/vectors/nist-sha1.rsp src/sha1vec/sha1vec.lu

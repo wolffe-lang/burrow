@@ -12,7 +12,11 @@
     "oracle-cache-warm-offline",
     "oracle-cache-recipe-change",
     "oracle-cache-snapshot-change",
+    "oracle-cache-lock-change",
+    "oracle-cache-fetcher-change",
     "oracle-cache-platform-change",
+    "oracle-build-inputs-first",
+    "oracle-build-declared-set",
     "oracle-cache-corrupt-or-wrong-image",
     "oracle-cache-oracle-digests",
     "oracle-cache-wiring"
