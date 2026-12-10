@@ -140,6 +140,19 @@ fn main() {
         return
     }
     assert(o8.complete && o8.payload.len == 1 && o8.payload[0] as int == 52)
+    // What a reader still needs for the next packet: nothing known under 4
+    // bytes, then the rest of it, then nothing once it is whole.
+    var rx9 = packet.plain()
+    packet.take_keys(mut rx9, x(kexvec.key_c2s_64()), true)
+    assert(packet.missing(rx9, s8[0..3], 0) == 0)
+    assert(packet.missing(rx9, s8[0..4], 0) == s8.len - 4)
+    assert(packet.missing(rx9, s8[0..s8.len - 1], 0) == 1)
+    assert(packet.missing(rx9, s8, 0) == 0)
+    var two = copy s8
+    for b in s8[0..10] {
+        (mut two).push(b)
+    }
+    assert(packet.missing(rx9, two, s8.len) == s8.len - 10 && rx9.seq == 0)
     // One flipped tag byte is mac_mismatch, and so is one flipped body byte.
     var bad = copy sealed
     bad[bad.len - 1] = (bad[bad.len - 1] as int ^ 1) as byte
