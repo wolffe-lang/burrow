@@ -62,7 +62,9 @@ pub fn nonce(seq: int) -> List[byte] {
 /// the encrypted length, the encrypted rest, then the 16-byte tag.
 pub fn seal(k: Keys, seq: int, frame: List[byte]) -> List[byte] {
     let n = nonce(seq)
-    var out = chacha20.stream_xor(k.header, 0, n, frame[0..4])
+    var out = List[byte]()
+    (mut out).reserve(frame.len + tag_len())
+    wire.put_raw(mut out, chacha20.stream_xor(k.header, 0, n, frame[0..4]))
     wire.put_raw(mut out, chacha20.stream_xor(k.main, 1, n, frame[4..frame.len]))
     let otk = chacha20.block(k.main, 0, n)
     let tag = chacha20.poly1305(otk[0..32], out)
