@@ -190,7 +190,7 @@ pub fn open(mut d: Direction, buf: List[byte], at: int) -> Opened ! refuse.Refus
         return none
     }
     let body = if d.keyed {
-        chachapoly.open(d.keys, d.seq, buf[at..at + total])?
+        chachapoly.open_at(d.keys, d.seq, buf, at, total)?
     } else {
         buf[at + 4..at + total]
     }
