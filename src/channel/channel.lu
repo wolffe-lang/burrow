@@ -325,9 +325,35 @@ fn take_data(mut ch: Chan, n: int, t: int) -> () ! refuse.Refusal {
     ch.consumed += n
 }
 
+// CHANNEL_DATA on the open channel, the bulk of a session: its fields are
+// read where they lie in `p`, so the data is the one list made (the
+// general path below copies the message for its reader first). The
+// checks and their order are the general path's.
+fn on_data(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
+    let t = p[0] as int
+    if p.len < 5 {
+        return malformed
+    }
+    ours(mut ch, wire.u32_at(p, 1), t)?
+    if p.len < 9 {
+        return malformed
+    }
+    let n = wire.u32_at(p, 5)
+    if 9 + n > p.len {
+        return malformed
+    }
+    take_data(mut ch, n, t)?
+    var s = nothing()
+    s.out = p[9..9 + n]
+    s
+}
+
 /// Handles one message of the connection protocol.
 pub fn on(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
     let t = p[0] as int
+    if t == refuse.msg_channel_data() && ch.opened {
+        return on_data(mut ch, p)
+    }
     var r = wire.reader(p[1..p.len])
     var s = nothing()
     if t == refuse.msg_global_request() {
