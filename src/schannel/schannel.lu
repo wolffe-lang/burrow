@@ -357,6 +357,7 @@ pub fn data_msg(mut ch: Chan, stream: int, data: List[byte]) -> List[byte] {
     assert(data.len <= room(ch), "schannel: data beyond the client's window")
     ch.rwin -= data.len
     var p = List[byte]()
+    (mut p).reserve(if stream == 0 then 9 + data.len else 13 + data.len)
     if stream == 0 {
         wire.put_u8(mut p, refuse.msg_channel_data())
         wire.put_u32(mut p, ch.peer)
