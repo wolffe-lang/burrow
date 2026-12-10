@@ -716,6 +716,13 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
     }
     while !schannel.done(ch) && failed.len == 0 {
         region turn {
+            // Plant (do not merge): a 1,200,000-byte list made in one allocation every turn, 40 KiB of it
+            // written. It must turn faults-server red, and nothing else.
+            var spare = List[byte]()
+            (mut spare).reserve(1200000)
+            while spare.len < 40960 {
+                (mut spare).push(0 as byte)
+            }
             let _ = turn_once(
                 mut c,
                 mut ch,
