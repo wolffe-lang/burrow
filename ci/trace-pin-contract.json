@@ -5,7 +5,7 @@
   "issue": "burrow#77",
   "observed": {
     "red": "At the baseline, `python3 -I tools/check-rekey-trace.py` prints `FAIL rekey-trace-source AssertionError: non-trace protocol source changed: src/burrow.lu`; rekey-trace-hooks, rekey-trace-gate and rekey-trace-schema pass. The guard was run in the pinned image, in a tree at the baseline.",
-    "history": "The pin was last moved at 3607ede (burrow#57). src/burrow.lu changed three times after it, and none moved the pin: cd8c116 (burrow#69), 6734540 (burrow#72) and 6c42421 (burrow#76). The issue's text names the first two. src/transport/transport.lu still matches its pin.",
+    "history": "The pin was last moved at 3607ede (burrow#57). src/burrow.lu changed three times after it, and none moved the pin: cd8c116 (burrow#69), 6734540 (burrow#72) and 6c42421 (burrow#76). The issue's text names the first two. src/transport/transport.lu matched its pin until burrow#86, whose reads end where a packet ends and open the packet where it was read; that change moved the transport's pin, and the comment above the pin keeps the digest before it.",
     "unseen": "No workflow runs the guard on its own. The linux job's crossing self-test loads its trace parser, not its rows, and tools/gate has no step for it."
   },
   "rule": "Each of src/burrow.lu and src/transport/transport.lu, with its trace lines removed, is held to a pinned SHA-256 in tools/check-rekey-trace.py. A change to either outside trace lines moves the pin in the same change, and the pin's comment keeps the digest before it and names the change that moved it. The guard runs in the linux job on every labelled pull request and trunk push, and in tools/gate's whole gauntlet.",
