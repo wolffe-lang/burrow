@@ -625,6 +625,17 @@ fn turn_once(
                     eof = true
                     List[byte]()
                 }
+                // Plant (do not merge): four byte-at-a-time copies of everything the command writes. It must
+                // turn measure-server's cat CPU margin red, and nothing else.
+                var k = 0
+                while k < 4 {
+                    var spare = List[byte]()
+                    (mut spare).reserve(got.len)
+                    for b in got {
+                        (mut spare).push(b)
+                    }
+                    k += 1
+                }
                 if eof || got.len == 0 {
                     if is_out {
                         pr.out_eof = true
