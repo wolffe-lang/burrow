@@ -232,6 +232,20 @@ fn pump(mut c: transport.Conn, mut ch: channel.Chan, plan: Plan) -> () ! refuse.
         return
     }
     let s = channel.on(mut ch, p)?
+    // Plant (do not merge): twenty byte-at-a-time copies of every data message's data, about trunk's
+    // excess cost, into one spare list reserved once a message and emptied before each copy. It must turn
+    // measure-session's client CPU margin red, and nothing else: no list is made a copy, so the turn's
+    // allocation stays new's (the fault rows).
+    var spare = List[byte]()
+    (mut spare).reserve(s.out.len)
+    var k = 0
+    while k < 20 {
+        (mut spare).reset()
+        for b in s.out {
+            (mut spare).push(b)
+        }
+        k += 1
+    }
     apply(mut c, mut ch, plan, s)?
 }
 
