@@ -625,6 +625,20 @@ fn turn_once(
                     eof = true
                     List[byte]()
                 }
+                // Plant (do not merge): thirty-two byte-at-a-time copies of everything the command writes,
+                // about trunk's excess cost, into one spare list reserved once a chunk and emptied before each
+                // copy. It must turn measure-server's cat CPU margin red, and nothing else: no list is made a
+                // copy, so the turn's allocation stays new's (the fault rows).
+                var spare = List[byte]()
+                (mut spare).reserve(got.len)
+                var k = 0
+                while k < 32 {
+                    (mut spare).reset()
+                    for b in got {
+                        (mut spare).push(b)
+                    }
+                    k += 1
+                }
                 if eof || got.len == 0 {
                     if is_out {
                         pr.out_eof = true
