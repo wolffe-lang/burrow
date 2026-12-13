@@ -157,6 +157,7 @@ pub struct Conn {
     inbuf: List[byte],
     inpos: int,
     next_read: int,
+    recv_appended: int,
     tx: packet.Direction,
     rx: packet.Direction,
     pool: entropy.Source,
@@ -257,6 +258,7 @@ pub fn dial(opts: Options) -> Conn ! refuse.Refusal {
         inbuf: List[byte](),
         inpos: 0,
         next_read: 65536,
+        recv_appended: 0,
         tx: packet.plain(),
         rx: packet.plain(),
         pool: entropy.system(),
@@ -337,6 +339,8 @@ fn read_some(mut c: Conn, max: int) -> List[byte] ! refuse.Refusal {
 
 // Appends `got` from `from` to the input buffer, a byte at a time.
 fn keep(mut c: Conn, got: List[byte], from: int) {
+    // Count the append work, once per batch rather than once per byte.
+    c.recv_appended += got.len - from
     var i = from
     while i < got.len {
         (mut c.inbuf).push(got[i])
@@ -401,7 +405,9 @@ fn direct_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
         keep(mut c, got, 0)
         return List[byte]()
     }
-    keep(mut c, got, o.used)
+    if o.used < got.len {
+        keep(mut c, got, o.used)
+    }
     accepted(mut c, take o)
 }
 
@@ -1045,6 +1051,7 @@ pub fn adopt(take sock: net.Socket, opts: Options, signer: Signer) -> Conn ! ref
         inbuf: List[byte](),
         inpos: 0,
         next_read: 65536,
+        recv_appended: 0,
         tx: packet.plain(),
         rx: packet.plain(),
         pool: entropy.system(),
