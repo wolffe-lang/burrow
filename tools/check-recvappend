@@ -30,7 +30,8 @@ if python3 -I tools/check-test-results.py retry "$out.checked.json" "$rc" "$f" \
     "$(toml_value wolf version)" "$(toml_value wolf rev)" >"$out.checked.verdict" 2>&1; then
     report checked 0
 else
-    sed 's/^/  /' "$out.checked.verdict"
+    # The raw observation is above; keep the validator detail as evidence
+    # without emitting a second, differently named failure.
     report checked 1
 fi
 
