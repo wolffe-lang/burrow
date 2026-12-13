@@ -156,7 +156,6 @@ pub struct Conn {
     opts: Options,
     inbuf: List[byte],
     inpos: int,
-    next_read: int,
     recv_appended: int,
     tx: packet.Direction,
     rx: packet.Direction,
@@ -257,7 +256,6 @@ pub fn dial(opts: Options) -> Conn ! refuse.Refusal {
         opts: copy opts,
         inbuf: List[byte](),
         inpos: 0,
-        next_read: 65536,
         recv_appended: 0,
         tx: packet.plain(),
         rx: packet.plain(),
@@ -391,31 +389,8 @@ fn buffered_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
     accepted(mut c, take o)
 }
 
-// Nothing is buffered: one read of about one packet, and the packet opened
-// where the read put it; only what follows it is kept in the input buffer.
-// A bulk copy's packets are all one size, so asking for the last large
-// packet's size ends each read where a packet ends and almost nothing is
-// kept.
-fn direct_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
-    compact(mut c)
-    let got = read_some(mut c, c.next_read)?
-    note(mut c, "a packet from the server, sequence number {c.rx.seq}")
-    let o = packet.open(mut c.rx, got, 0)?
-    if !o.complete {
-        keep(mut c, got, 0)
-        return List[byte]()
-    }
-    if o.used < got.len {
-        keep(mut c, got, o.used)
-    }
-    accepted(mut c, take o)
-}
-
 // A whole packet's payload, checked, for the layer above.
 fn accepted(mut c: Conn, take o: packet.Opened) -> List[byte] ! refuse.Refusal {
-    if o.used >= 16384 {
-        c.next_read = o.used
-    }
     if o.payload.len == 0 {
         note(mut c, "a packet with an empty payload")
         return malformed
@@ -434,16 +409,7 @@ fn read_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
         if p.len > 0 {
             return p
         }
-        if c.inpos == c.inbuf.len {
-            let q = direct_packet(mut c)?
-            if q.len > 0 {
-                return q
-            }
-        } else {
-            // Part of a packet is buffered: read no more than its rest.
-            let need = packet.missing(c.rx, c.inbuf, c.inpos)
-            fill_upto(mut c, if need > 0 then need else 65536)?
-        }
+        fill(mut c)?
     }
 }
 
@@ -1050,7 +1016,6 @@ pub fn adopt(take sock: net.Socket, opts: Options, signer: Signer) -> Conn ! ref
         opts: copy opts,
         inbuf: List[byte](),
         inpos: 0,
-        next_read: 65536,
         recv_appended: 0,
         tx: packet.plain(),
         rx: packet.plain(),
