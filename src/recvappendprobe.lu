@@ -91,6 +91,5 @@ fn main() -> !int {
 
     let limit = train.len / count
     print("recvappend: decoded {count} packets; appended {appended} bytes (limit {limit})")
-    assert(appended <= limit, "recvappend: more than one frame appended to the input buffer")
-    0
+    if appended > limit then 1 else 0
 }

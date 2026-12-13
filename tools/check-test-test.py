@@ -16,6 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ["src/a_test.lu", "src/b_test.lu"]
+RECV = "src/recvappendprobe.lu"
 
 
 def report():
@@ -43,7 +44,8 @@ def config(fallback=False):
         rows[1].update(detail="exit(0) [native]", native="step budget exhausted")
         rows[-1]["native"] = 1
     return {"rows": rows, "retry": json.dumps(observation()), "retry_rc": 0,
-            "test_rc": 0, "native_rc": 0, "lupin_rc": 0, "hook_rc": 0}
+            "test_rc": 0, "native_rc": 0, "lupin_rc": 0, "hook_rc": 0,
+            "recv": observation() | {"file": RECV}, "recv_native_rc": 0, "recv_lupin_rc": 0}
 
 
 FAKE = r'''#!/usr/bin/env python3
@@ -58,17 +60,21 @@ if a == ["--version"]:
 with (p / "trace").open("a") as t:
     t.write(kind + " " + " ".join(a) + "\n")
 if kind == "lupin":
-    sys.exit(c["lupin_rc"])
+    sys.exit(c["recv_lupin_rc"] if a[1] == "src/recvappendprobe.lu" else c["lupin_rc"])
 if a[0] == "test":
     print(c.get("raw", "\n".join(json.dumps(r) for r in c["rows"])))
     sys.exit(c["test_rc"])
 if a[0] == "conform-run":
+    if a[1] == "src/recvappendprobe.lu":
+        print(json.dumps(c["recv"]))
+        sys.exit(0)
     print(c["retry"])
     print("fixture retry stderr", file=sys.stderr)
     sys.exit(c["retry_rc"])
 if a[0] == "build":
     out = pathlib.Path(a[a.index("-o") + 1])
-    out.write_text("#!/bin/sh\nexit " + str(c["native_rc"]) + "\n")
+    rc = c["recv_native_rc"] if a[2] == "src/recvappendprobe.lu" else c["native_rc"]
+    out.write_text("#!/bin/sh\nexit " + str(rc) + "\n")
     out.chmod(0o755)
     sys.exit(0)
 sys.exit(88)
@@ -92,10 +98,10 @@ def run_fixture(c):
         (root / "tmp").mkdir()
         for f in FILES:
             (root / f).write_text("//! member: false\nfn main() {}\n")
-        for name in ("check-test", "lib-toolchain.sh", "lib-toml.sh", "check-test-results.py"):
+        for name in ("check-test", "check-recvappend", "lib-toolchain.sh", "lib-toml.sh", "check-test-results.py"):
             source = ROOT / "tools" / name
             if source.exists():
-                shutil.copyfile(source, root / "tools" / name)
+                shutil.copy2(source, root / "tools" / name)
         shutil.copyfile(ROOT / "wolf-toolchain.toml", root / "wolf-toolchain.toml")
         # Identity verification is still the real library. Only this throwaway
         # tree has fake programs and the fixture's empty runtime marker.
@@ -214,6 +220,23 @@ def independent():
         require(c, False)
 
 
+def append_independent():
+    for backend in ("checked", "native", "lupin"):
+        c = config()
+        if backend == "checked":
+            c["recv"]["verdict"] = "exit(1)"
+        else:
+            c[f"recv_{backend}_rc"] = 1
+        rc, output, _ = run_fixture(c)
+        failed = {line for line in output.splitlines() if line.startswith("FAIL ")}
+        assert rc == 1 and failed == {f"FAIL recvappend [{backend}]"}, output
+        for f in FILES:
+            for other in ("checked", "native", "lupin"):
+                assert f"PASS {f} [{other}]" in output, output
+        for other in ({"checked", "native", "lupin"} - {backend}):
+            assert f"PASS recvappend [{other}]" in output, output
+
+
 def wired():
     c = config()
     c["hook_rc"] = 1
@@ -227,7 +250,8 @@ def main():
                      ("checked-retry-observation", retry_observation),
                      ("checked-inventory", inventory),
                      ("checked-backends-independent", independent),
-                     ("checked-wrapper-wired", wired)):
+                     ("checked-wrapper-wired", wired),
+                     ("recvappend-backends-independent", append_independent)):
         try:
             fn()
             print("PASS " + name, flush=True)
