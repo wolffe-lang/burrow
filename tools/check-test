@@ -57,4 +57,5 @@ for f in src/*_test.lu; do
         fail=1
     fi
 done
+tools/check-recvappend || fail=1
 exit $fail

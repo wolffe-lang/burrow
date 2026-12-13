@@ -1,0 +1,96 @@
+//! member: false
+
+use std.net
+use packet
+use transport
+use wire
+
+fn data_message(n: int, salt: int) -> List[byte] {
+    var data = List[byte]()
+    (mut data).reserve(n)
+    while data.len < n {
+        (mut data).push(((data.len * 7 + salt) % 251) as byte)
+    }
+    var msg = List[byte]()
+    (mut msg).reserve(9 + n)
+    wire.put_u8(mut msg, 94)
+    wire.put_u32(mut msg, 0)
+    wire.put_string(mut msg, data)
+    msg
+}
+
+fn seal(mut tx: packet.Direction, msg: List[byte]) -> List[byte] ! {
+    let n = packet.pad_len(msg.len, true)
+    var padding = List[byte]()
+    while padding.len < n {
+        (mut padding).push(0 as byte)
+    }
+    packet.seal(mut tx, msg, padding)?
+}
+
+fn expect(mut client: transport.Conn, msg: List[byte], seq: int) -> () ! {
+    let got = transport.step(mut client)?
+    assert(got.len == msg.len, "recvappend: wrong decoded length")
+    assert(client.rx.seq == seq, "recvappend: wrong packet sequence")
+    var i = 0
+    while i < msg.len {
+        assert(got[i] == msg[i], "recvappend: decoded bytes differ")
+        i += 1
+    }
+}
+
+fn main() -> !int {
+    var listener = net.listen(net.loopback(0))?
+    net.set_listener_deadline(mut listener, 5000)?
+    var opts = transport.options("127.0.0.1", net.port(listener)?)
+    opts.timeout_ms = 5000
+    var client = transport.dial(opts)?
+    var peer = net.accept(mut listener)?
+    net.close_listener(take listener)?
+
+    var key = List[byte]()
+    while key.len < 64 {
+        (mut key).push(key.len as byte)
+    }
+    var tx = packet.plain()
+    packet.take_keys(mut tx, key, true)
+    packet.take_keys(mut client.rx, key, true)
+
+    // Learn a read size eight bytes short of the test frames. The first test
+    // frame may need buffering at the boundary; the other two fit the new size.
+    let warmup = data_message(16368, 0)
+    let first = seal(mut tx, warmup)?
+    net.write_bytes(mut peer, first)?
+    expect(mut client, warmup, 1)?
+    let before = client.recv_appended
+
+    let count = 3
+    var expected = List[List[byte]]()
+    var train = List[byte]()
+    var i = 0
+    while i < count {
+        let msg = data_message(16376, i + 1)
+        let frame = seal(mut tx, msg)?
+        assert(first.len >= 16384 && frame.len == first.len + 8, "recvappend: unexpected frame size")
+        wire.put_raw(mut train, frame)
+        (mut expected).push(msg)
+        i += 1
+    }
+    // One write queues the whole train before any read of it. No per-frame
+    // synchronization, and no clock or throughput threshold.
+    net.write_bytes(mut peer, train)?
+    i = 0
+    while i < count {
+        expect(mut client, expected[i], i + 2)?
+        i += 1
+    }
+    assert(!transport.buffered(client) && client.rx.bytes == first.len + train.len)
+    net.close(take peer)?
+    let appended = client.recv_appended - before
+    transport.close(take client)
+
+    let limit = train.len / count
+    print("recvappend: decoded {count} packets; appended {appended} bytes (limit {limit})")
+    assert(appended <= limit, "recvappend: more than one frame appended to the input buffer")
+    0
+}

@@ -315,6 +315,11 @@ separate test files under the unchanged checked step budget; no assertion or
 vector is removed. Original stdout, stderr and retry JSON are kept separately
 under `target/tests/`.
 
+A separate loopback row in `tools/check-test` reads sealed packets through
+the client transport on all three backends. It checks each decoded byte and
+allows at most one frame of byte-at-a-time input-buffer appends for three
+back-to-back frames. This counts the copy work, not elapsed time.
+
 `tools/gate` runs every step and prints each one's `START` and
 `END … exit=N`, stopping at the first that fails: the toolchain and oracle
 digests, the CI planner's tests, the vectors (`tools/vectorgen.py`
