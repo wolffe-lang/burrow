@@ -2,6 +2,7 @@
 
 use std.net
 use packet
+use refuse
 use transport
 use wire
 
@@ -19,7 +20,7 @@ fn data_message(n: int, salt: int) -> List[byte] {
     msg
 }
 
-fn seal(mut tx: packet.Direction, msg: List[byte]) -> List[byte] ! {
+fn seal(mut tx: packet.Direction, msg: List[byte]) -> List[byte] ! refuse.Refusal {
     let n = packet.pad_len(msg.len, true)
     var padding = List[byte]()
     while padding.len < n {
@@ -28,7 +29,7 @@ fn seal(mut tx: packet.Direction, msg: List[byte]) -> List[byte] ! {
     packet.seal(mut tx, msg, padding)?
 }
 
-fn expect(mut client: transport.Conn, msg: List[byte], seq: int) -> () ! {
+fn expect(mut client: transport.Conn, msg: List[byte], seq: int) -> () ! refuse.Refusal {
     let got = transport.step(mut client)?
     assert(got.len == msg.len, "recvappend: wrong decoded length")
     assert(client.rx.seq == seq, "recvappend: wrong packet sequence")
