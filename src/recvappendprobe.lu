@@ -1,5 +1,6 @@
 //! member: false
 
+use std.env
 use std.net
 use packet
 use refuse
@@ -41,6 +42,8 @@ fn expect(mut client: transport.Conn, msg: List[byte], seq: int) -> () ! refuse.
 }
 
 fn main() -> !int {
+    let args = env.args()
+    let small = args.len > 1 && args[1] == "small"
     var listener = net.listen(net.loopback(0))?
     net.set_listener_deadline(mut listener, 5000)?
     var opts = transport.options("127.0.0.1", net.port(listener)?)
@@ -57,22 +60,29 @@ fn main() -> !int {
     packet.take_keys(mut tx, key, true)
     packet.take_keys(mut client.rx, key, true)
 
-    // Learn a read size eight bytes short of the test frames. The first test
-    // frame may need buffering at the boundary; the other two fit the new size.
-    let warmup = data_message(16368, 0)
-    let first = seal(mut tx, warmup)?
-    net.write_bytes(mut peer, first)?
-    expect(mut client, warmup, 1)?
+    var warmup_size = 0
+    if !small {
+        // Learn a read size eight bytes short of the test frames. The first
+        // test frame needs buffering; the other two fit the new read size.
+        let warmup = data_message(16368, 0)
+        let first = seal(mut tx, warmup)?
+        warmup_size = first.len
+        net.write_bytes(mut peer, first)?
+        expect(mut client, warmup, 1)?
+    }
     let before = client.recv_appended
-
-    let count = 3
+    let start_seq = client.rx.seq
+    let count = if small then 2 else 3
+    let data_size = if small then 1000 else 16376
     var expected = List[List[byte]]()
     var train = List[byte]()
     var i = 0
     while i < count {
-        let msg = data_message(16376, i + 1)
+        let msg = data_message(data_size, i + 1)
         let frame = seal(mut tx, msg)?
-        assert(first.len >= 16384 && frame.len == first.len + 8, "recvappend: unexpected frame size")
+        if !small {
+            assert(warmup_size >= 16384 && frame.len == warmup_size + 8)
+        }
         wire.put_raw(mut train, frame)
         (mut expected).push(msg)
         i += 1
@@ -82,10 +92,10 @@ fn main() -> !int {
     net.write_bytes(mut peer, train)?
     i = 0
     while i < count {
-        expect(mut client, expected[i], i + 2)?
+        expect(mut client, expected[i], start_seq + i + 1)?
         i += 1
     }
-    assert(!transport.buffered(client) && client.rx.bytes == first.len + train.len)
+    assert(!transport.buffered(client) && client.rx.bytes == warmup_size + train.len)
     net.close(take peer)?
     let appended = client.recv_appended - before
     transport.close(take client)

@@ -20,8 +20,11 @@ report() {
     fi
 }
 
+# Checked argv is explicit: ["recvappend", "small"]. The smaller pair tests
+# the same copy bound without exhausting the checked machine's step budget.
 rc=0
-"$WOLF" conform-run "$f" --checked --json >"$out.checked.json" 2>"$out.checked.err" || rc=$?
+"$WOLF" conform-run "$f" --checked --json --deny-warnings --argv-hex=72656376617070656e64 \
+    --argv-hex=736d616c6c >"$out.checked.json" 2>"$out.checked.err" || rc=$?
 cat "$out.checked.err" "$out.checked.json"
 if python3 -I tools/check-test-results.py retry "$out.checked.json" "$rc" "$f" \
     "$(toml_value wolf version)" "$(toml_value wolf rev)" >"$out.checked.verdict" 2>&1; then

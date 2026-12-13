@@ -317,8 +317,10 @@ under `target/tests/`.
 
 A separate loopback row in `tools/check-test` reads sealed packets through
 the client transport on all three backends. It checks each decoded byte and
-allows at most one frame of byte-at-a-time input-buffer appends for three
-back-to-back frames. This counts the copy work, not elapsed time.
+allows at most one frame of byte-at-a-time input-buffer appends for a
+back-to-back train. The checked machine reads a small pair; native and lupin
+read three large frames to exercise the client's read-size adjustment. This
+counts the copy work, not elapsed time.
 
 `tools/gate` runs every step and prints each one's `START` and
 `END … exit=N`, stopping at the first that fails: the toolchain and oracle
