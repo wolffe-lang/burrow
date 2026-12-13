@@ -43,7 +43,7 @@ fn expect(mut client: transport.Conn, msg: List[byte], seq: int) -> () ! refuse.
 
 fn main() -> !int {
     let args = env.args()
-    let small = args.len > 1 && args[1] == "small"
+    let small = args.len == 1 && args[0] == "small"
     var listener = net.listen(net.loopback(0))?
     net.set_listener_deadline(mut listener, 5000)?
     var opts = transport.options("127.0.0.1", net.port(listener)?)
