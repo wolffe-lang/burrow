@@ -300,7 +300,12 @@ fn start_on_pty(plan: Plan, ch: schannel.Chan, tty: Running) -> Running ! refuse
 // The command's process, forked and exec'd with its three pipes, or on the
 // session's pty; or the `sftp` subsystem, forked with three pipes and no
 // exec (`sock` is the connection's socket, which its child closes).
-fn start_command(plan: Plan, ch: schannel.Chan, tty: Running, sock: int) -> Running ! refuse.Refusal {
+fn start_command(
+    plan: Plan,
+    ch: schannel.Chan,
+    tty: Running,
+    sock: int,
+) -> Running ! refuse.Refusal {
     if ch.subsystem {
         return start_sftp(plan, sock)
     }
