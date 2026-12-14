@@ -48,6 +48,10 @@
 #   server-hostile      burrowd against a scripted client that misbehaves
 #               (tools/check-server-hostile), native
 #   server-hostile-release  the same rows, release
+#   sftp        burrowd's sftp subsystem (tools/check-sftp, docs/SFTP.md): the
+#               protocol rows and the pinned scp and sftp against burrowd, as
+#               the image's ordinary account, native
+#   sftp-release        the same rows, release
 #   faults      tools/check-faults: the minor faults a growing cat adds per MiB,
 #               release burrow and release burrowd, at most 64 each (a count,
 #               not a timing: the linux job runs it too)
@@ -79,7 +83,7 @@
 #               2x and its wall time reported (a perf step)
 set -u
 cd "$(dirname "$0")/.." || exit 1
-ALL="toolchain oracle planner vectors rekey-trace version public-text fmt build version-printed release-dry unit transport transport-release crossing crossing-release session session-release hostile hostile-release server server-release server-hostile server-hostile-release faults server-git den-pin den den-release live-self-test github live static measure measure-server measure-den"
+ALL="toolchain oracle planner vectors rekey-trace version public-text fmt build version-printed release-dry unit transport transport-release crossing crossing-release session session-release hostile hostile-release server server-release server-hostile server-hostile-release sftp sftp-release faults server-git den-pin den den-release live-self-test github live static measure measure-server measure-den"
 STEPS=${*:-$ALL}
 
 gauntlet_step() {
@@ -118,6 +122,8 @@ run() {
     hostile-release) tools/in-container python3 -I tools/check-hostile --bin target/release/burrow ;;
     server) tools/in-container python3 -I tools/check-server --bin target/native/burrowd ;;
     server-release) tools/in-container python3 -I tools/check-server --bin target/release/burrowd ;;
+    sftp) tools/in-container sh -c 'p=$(python3 -I -c "import sys; sys.path.insert(0, \"tools\"); import oraclelib; print(oraclelib.PREFIX)") && su burrowtest -s /bin/sh -c "python3 -I tools/check-sftp --bin target/native/burrowd --client-dir $p/bin --home /home/burrowtest --work /tmp/sftp-rows"' ;;
+    sftp-release) tools/in-container sh -c 'p=$(python3 -I -c "import sys; sys.path.insert(0, \"tools\"); import oraclelib; print(oraclelib.PREFIX)") && su burrowtest -s /bin/sh -c "python3 -I tools/check-sftp --bin target/release/burrowd --client-dir $p/bin --home /home/burrowtest --work /tmp/sftp-rows"' ;;
     server-hostile) tools/in-container python3 -I tools/check-server-hostile --bin target/native/burrowd ;;
     server-hostile-release) tools/in-container python3 -I tools/check-server-hostile --bin target/release/burrowd ;;
     faults) tools/in-container sh -c 'python3 -I tools/check-faults --self-test && python3 -I tools/check-faults --bin target/release/burrow --server-bin target/release/burrowd' ;;
