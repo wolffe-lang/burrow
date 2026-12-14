@@ -336,8 +336,12 @@ fn read_handle(st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     }
     var f = copy st.files[i]
     let data = fs.read_at(mut f, off, if len > 32768 then 32768 else len) else |e| {
-        return status(id, if "{e}" == "eof" then 1 else 4)
+        if "{e}" != "eof" {
+            return status(id, 4)
+        }
+        List[byte]()
     }
+    // At or past the end of the file: EOF (docs/SFTP.md).
     if data.len == 0 {
         return status(id, 1)
     }
