@@ -94,11 +94,14 @@ pub fn seal_payload(k: Keys, seq: int, payload: List[byte], padding: List[byte])
     (mut out).push(xor8(padding.len, ks[0] as int) as byte)
     var pos = 1
     var i = 0
-    while i < payload.len {
+    var held = List[byte]()
+    (mut held).reserve(payload.len)
+    wire.put_raw(mut held, payload)
+    while i < held.len {
         if pos & 63 == 0 {
             ks = chacha20.block(k.main, 1 + (pos >> 6), n)
         }
-        (mut out).push(xor8(payload[i] as int, ks[pos & 63] as int) as byte)
+        (mut out).push(xor8(held[i] as int, ks[pos & 63] as int) as byte)
         pos += 1
         i += 1
     }
