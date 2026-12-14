@@ -64,4 +64,19 @@ unprivileged as an ordinary account made in the container.
 
 ## Evidence index
 
-(Filled in as the takes come back.)
+- **Red first** (macOS, the Air, OpenSSH 9.9p2 clients, at `14faa07`): eleven
+  FAILs, not the nine predicted. The nine came red for the predicted reasons;
+  the client rows printed exactly the issue's two lines (`subsystem request
+  failed on channel 0`, `scp: Connection closed`), exit 255. The two misses:
+  `sftp-serve-malformed` and `sftp-serve-oversized` hold this contract's
+  STATUS messages (`Bad message`, `Failure`), which the core did not yet have
+  (`Malformed SFTP request`, `Invalid SFTP value or limit exceeded`).
+- **First green** (`001f2cd`): every `sftp` row on both tiers, the unit rows
+  and `check-server-local`; `fmt` red, fixed by formatting commits.
+  `sftp-serve-setstat` had failed once (`6906553`): the row set times before
+  truncating, and a truncation moves the modification time; the row was
+  reordered, not the server.
+- **Plants** (`001f2cd`): each red on exactly its predicted rows; the
+  subsystem plant with the issue's two lines, the short write by digest, the
+  read past the end as `read remote … : Failure`. Records, the final head's
+  green and the Linux take are cited in the pull request.
