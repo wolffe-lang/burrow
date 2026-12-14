@@ -1,5 +1,12 @@
 ## Unreleased
 
+- A sealed packet's bytes are copied once. A keyed packet is sealed from its
+  payload and padding where they lie: the frame is no longer made and then
+  copied, and the cipher's output is no longer copied into the packet; each
+  byte is XORed with the keystream straight into the output. The bytes on the
+  wire are unchanged. A unit row (`src/sealcopy_test.lu`) holds the seal's
+  charge, past its keystream, to one list of the wire length.
+
 - Pin wolf 0.2.44, lupin 0.1.63 and the standard-library revision bundled
   with the compiler. The checked observation fixture names the new pin.
   No source moves.
