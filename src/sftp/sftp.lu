@@ -92,18 +92,15 @@ pub fn status(id: int, code: int) -> List[byte] {
     wire.put_u8(mut out, 101)
     wire.put_u32(mut out, id)
     wire.put_u32(mut out, code)
-    wire.put_text(
-        mut out,
-        match code {
-            0 => "Success",
-            1 => "End of file",
-            2 => "No such file",
-            3 => "Permission denied",
-            5 => "Bad message",
-            8 => "Operation unsupported",
-            _ => "Failure",
-        },
-    )
+    wire.put_text(mut out, match code {
+        0 => "Success",
+        1 => "End of file",
+        2 => "No such file",
+        3 => "Permission denied",
+        5 => "Bad message",
+        8 => "Operation unsupported",
+        _ => "Failure",
+    })
     wire.put_text(mut out, "")
     out
 }
