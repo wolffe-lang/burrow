@@ -1,0 +1,144 @@
+//! member: false
+
+// A sealed packet's bytes are copied once. For a 4 KiB channel data
+// message, packet.seal's region charge, less what its keystream asks of
+// chacha20 measured with the same arguments (the length under K_1, each
+// 64-byte block of K_2's from block 1, the Poly1305 key from block 0 and a
+// tag over a list of the sealed length), is held equal to one list of the
+// wire length, reserved and filled, in the same lane: the charge's units
+// differ by lane, so only the relation is held. A frame made and then
+// sealed, or a cipher output copied into the packet, is a second copy of
+// every byte and reads over it. The bytes are held to chachapoly.seal of
+// the frame.
+use std.mem.budget
+use std.x.crypto.chacha20
+use chachapoly
+use packet
+use schannel
+use wire
+
+struct Took {
+    charged: int,
+    len: int,
+}
+
+fn data(n: int) -> List[byte] {
+    var d = List[byte]()
+    (mut d).reserve(n)
+    while d.len < n {
+        (mut d).push((d.len * 7 % 251) as byte)
+    }
+    d
+}
+
+fn material() -> List[byte] {
+    var m = List[byte]()
+    while m.len < 64 {
+        (mut m).push(m.len as byte)
+    }
+    m
+}
+
+fn keyed() -> packet.Direction {
+    var d = packet.plain()
+    packet.take_keys(mut d, material(), true)
+    d
+}
+
+fn padding(n: int) -> List[byte] {
+    var pad = List[byte]()
+    while pad.len < packet.pad_len(n, true) {
+        (mut pad).push(0 as byte)
+    }
+    pad
+}
+
+fn server_chan() -> schannel.Chan {
+    var ch = schannel.new()
+    ch.peer = 0
+    ch.rwin = 2097152
+    ch.rmax = 32768
+    ch
+}
+
+// One list of `n` bytes, reserved and filled: the least an output of `n`
+// bytes can be charged.
+fn once(n: int) -> int {
+    let r = region()
+    in r {
+        var l = List[byte]()
+        (mut l).reserve(n)
+        while l.len < n {
+            (mut l).push(7 as byte)
+        }
+    }
+    budget.charged(r)
+}
+
+fn sealed(m: List[byte], pad: List[byte]) -> Took {
+    var dir = keyed()
+    let r = region()
+    var n = 0
+    in r {
+        let s = packet.seal(mut dir, m, pad) else List[byte]()
+        n = s.len
+    }
+    Took { charged: budget.charged(r), len: n }
+}
+
+// What the seal of a frame of `body` bytes past its length asks of
+// chacha20: the nonce, the length under K_1, K_2's blocks from 1 (one for
+// each 64 bytes of the body), the Poly1305 key and a tag over `whole`, a
+// list of the sealed length less the tag.
+fn keystream(k: chachapoly.Keys, seq: int, body: int, whole: List[byte]) -> int {
+    let r = region()
+    in r {
+        let n = chachapoly.nonce(seq)
+        var head = List[byte]()
+        wire.put_u32(mut head, body)
+        let a = chacha20.stream_xor(k.header, 0, n, head)
+        let first = chacha20.block(k.main, 1, n)
+        var pos = 1
+        while pos < body {
+            if pos & 63 == 0 {
+                let b = chacha20.block(k.main, 1 + (pos >> 6), n)
+                assert(b.len == 64)
+            }
+            pos += 1
+        }
+        let otk = chacha20.block(k.main, 0, n)
+        let tag = chacha20.poly1305(otk[0..32], whole)
+        assert(a.len == 4 && first.len == 64 && tag.len == 16)
+    }
+    budget.charged(r)
+}
+
+fn main() {
+    let size = 4096
+    var ch = server_chan()
+    let m = schannel.data_msg(mut ch, 0, data(size))
+    let pad = padding(m.len)
+    let body = 1 + m.len + pad.len
+    let k = chachapoly.keys(material())
+    let d0 = keyed()
+    let seq = d0.seq
+    // The bytes: the frame sealed as one list, as before.
+    let want = chachapoly.seal(k, seq, packet.frame(m, pad))
+    var d1 = keyed()
+    let got = packet.seal(mut d1, m, pad) else List[byte]()
+    assert(
+        got.len == want.len && wire.ct_eq(got, want),
+        "sealcopy: packet.seal differs from the frame sealed",
+    )
+    var whole = List[byte]()
+    while whole.len < 4 + body {
+        (mut whole).push(0 as byte)
+    }
+    let t = sealed(m, pad)
+    let parts = keystream(k, seq, body, whole)
+    let one = once(t.len)
+    print(
+        "seal: {t.len} bytes, charged {t.charged}, less its keystream {t.charged - parts}, one list {one}",
+    )
+    assert(t.charged - parts == one, "sealcopy: a sealed packet's bytes are copied more than once")
+}
