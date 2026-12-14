@@ -1763,9 +1763,38 @@ def session_own_session():
 
 @row
 def session_subsystem_refused():
+    """The subsystems burrowd refuses (docs/SFTP.md): every name but `sftp`,
+    held to the pinned sshd, which has no Subsystem line and so refuses every
+    name; and `sftp` itself under a forced command, where sshd would run the
+    forced command instead, so burrowd alone is held to the refusal there.
+    Each: exit 255, the client's `subsystem request failed on channel 0`,
+    and `subsystem_refused` in burrowd's log."""
+    failed = b"subsystem request failed on channel 0"
+    names = ["nosuch", "SFTP", "sftp-server"]
+    notes = []
+
+    def logged(p, count):
+        deadline = time.monotonic() + 5
+        while True:
+            got = [x for x in p.burrowd.conn_lines() if "subsystem_refused" in x]
+            if len(got) >= count or time.monotonic() > deadline:
+                return got
+            time.sleep(0.1)
+
     with Pair(BIN, rundir("session-subsystem-refused")) as p:
-        rb, rs = p.both(["-s", "sftp"])
-        return same(p, rb, rs, "ssh -s host sftp; no Subsystem")
+        for name in names:
+            rb, rs = p.both(["-s", name])
+            notes.append(f"{name}: " + same(p, rb, rs, f"ssh -s host {name}; no Subsystem"))
+            check(rb[0] == 255 and failed in rb[2], f"{name}: {show(rb)}")
+        got = logged(p, len(names))
+        check(len(got) == len(names), f"burrowd's log names subsystem_refused {len(got)} times for {len(names)} names")
+    with Pair(BIN, rundir("session-subsystem-forced"), install=False) as p:
+        serverlib.install_keys(['command="echo forced" ' + pathlib.Path(str(p.key) + ".pub").read_text()])
+        rb = serverlib.norm(p.ssh(p.burrowd.port, ["-s", "sftp"]), p.burrowd.port)
+        record(p, f"burrowd, forced command, ssh -s host sftp: {show(rb)}\n")
+        check(rb[0] == 255 and failed in rb[2] and b"forced" not in rb[1], f"sftp under a forced command: {show(rb)}")
+        check(len(logged(p, 1)) == 1, "burrowd's log does not name subsystem_refused for sftp under a forced command")
+    return "; ".join(notes) + "; sftp under a forced command: exit 255, subsystem_refused"
 
 
 @row
