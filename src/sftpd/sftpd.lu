@@ -343,7 +343,7 @@ fn read_handle(st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     }
     // At or past the end of the file: EOF (docs/SFTP.md).
     if data.len == 0 {
-        return status(id, 1)
+        return status(id, 4)
     }
     wire.put_string(mut out, data)
     out
