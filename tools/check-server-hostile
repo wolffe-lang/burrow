@@ -573,6 +573,8 @@ def hostile_requests_refused():
     """Every request burrowd refuses, each wanting a reply: CHANNEL_FAILURE
     for each, the session still serves, and the log names them all."""
     # PermitTTY no here, so the pty-req is refused by policy (pty_refused).
+    # burrowd serves the `sftp` subsystem (docs/SFTP.md), so the subsystem
+    # asked here is a name it refuses, `nosuch` (subsystem_refused).
     with Server("hostile-requests-refused", config=["PermitTTY no"]) as s:
         c = logged_in(s)
         c.open_session()
@@ -581,7 +583,7 @@ def hostile_requests_refused():
         peer = 0
         asks = [(b"pty-req", string(b"xterm") + u32(80) + u32(24) + u32(0) + u32(0) + string(b"")),
                 (b"x11-req", b"\x00" + string(b"MIT-MAGIC-COOKIE-1") + string(b"00") + u32(0)),
-                (b"auth-agent-req@openssh.com", b""), (b"subsystem", string(b"sftp")),
+                (b"auth-agent-req@openssh.com", b""), (b"subsystem", string(b"nosuch")),
                 (b"signal", string(b"TERM"))]
         answers = []
         for kind, fields in asks:
