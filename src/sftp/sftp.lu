@@ -2,13 +2,13 @@
 //!
 //! burrow.sftp — private protocol core from draft-ietf-secsh-filexfer-02
 //! §§3–8 and OpenSSH's published PROTOCOL §4.8. No filesystem I/O lives
-//! here, and burrowd does not yet start this module as a subsystem.
+//! here: `src/sftpd` is the host layer burrowd runs as its subsystem.
 //!
 //! Framing consumes at most one packet per call, with a 262144-byte
 //! total bound checked before reading a body. The caller retains any
 //! unconsumed suffix and applies backpressure; no request queue is built.
-//! INIT selects version 3 and advertises limits only. Well-formed file
-//! operations remain OP_UNSUPPORTED until the reviewed host layer exists.
+//! INIT selects version 3 and advertises limits only. `on` alone answers
+//! well-formed file operations OP_UNSUPPORTED; `src/sftpd` serves them.
 
 use wire
 use std.x.crypto.sha2
@@ -85,19 +85,23 @@ pub fn session() -> Session {
     Session { ready: false, dead: false }
 }
 
-fn status(id: int, code: int) -> List[byte] {
+/// A STATUS reply: `code` with its fixed English message (docs/SFTP.md)
+/// and an empty language tag.
+pub fn status(id: int, code: int) -> List[byte] {
     var out = List[byte]()
     wire.put_u8(mut out, 101)
     wire.put_u32(mut out, id)
     wire.put_u32(mut out, code)
     wire.put_text(
         mut out,
-        if code == 5 {
-            "Malformed SFTP request"
-        } else if code == 4 {
-            "Invalid SFTP value or limit exceeded"
-        } else {
-            "Operation unsupported"
+        match code {
+            0 => "Success",
+            1 => "End of file",
+            2 => "No such file",
+            3 => "Permission denied",
+            5 => "Bad message",
+            8 => "Operation unsupported",
+            _ => "Failure",
         },
     )
     wire.put_text(mut out, "")
@@ -107,6 +111,20 @@ fn status(id: int, code: int) -> List[byte] {
 fn fatal(mut s: Session, id: int) -> Reply {
     s.dead = true
     Reply { data: if id < 0 then List[byte]() else status(id, 5), fatal: true }
+}
+
+/// The session poisoned by a malformed request `id`: BAD_MESSAGE, fatal.
+pub fn poison(mut s: Session, id: int) -> Reply {
+    fatal(mut s, id)
+}
+
+/// One complete request's shape after INIT, as `on` checks it: 8 when
+/// well-formed, 4 for a value past a limit, 5 when malformed.
+pub fn shape_code(packet: List[byte]) -> int {
+    var r = wire.reader(packet)
+    let kind = wire.read_u8(mut r) else { return 5 }
+    let _ = wire.read_u32(mut r) else { return 5 }
+    shape(mut r, kind)
 }
 
 // Return a STATUS code, with 0 meaning a syntactically valid field.
