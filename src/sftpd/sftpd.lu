@@ -209,7 +209,6 @@ fn attrs_reply(id: int, info: fs.Info) -> List[byte] {
 
 // The file for OPEN's flags, or a STATUS code (`failed`) and no file.
 fn open_path(p: str, flags: int, perm: int, mut failed: List[int]) -> fs.File {
-    let none = fs.File { fd: -1 }
     let rd = flags % 2 == 1
     let wr = flags / 2 % 2 == 1
     let app = flags / 4 % 2 == 1
@@ -220,19 +219,19 @@ fn open_path(p: str, flags: int, perm: int, mut failed: List[int]) -> fs.File {
         // Read alone: a fifo with no writer answers at once.
         return fs.open_mode(p, 5) else |e| {
             (mut failed).push(code_of("{e}"))
-            none
+            fs.File { fd: -1 }
         }
     }
     if cr && ex {
         return fs.create_new_with_mode(p, perm) else |e| {
             (mut failed).push(code_of("{e}"))
-            none
+            fs.File { fd: -1 }
         }
     }
     if cr && tr {
         var f = fs.create_with_mode(p, perm) else |e| {
             (mut failed).push(code_of("{e}"))
-            none
+            fs.File { fd: -1 }
         }
         if !rd || failed.len > 0 {
             return f
@@ -240,29 +239,29 @@ fn open_path(p: str, flags: int, perm: int, mut failed: List[int]) -> fs.File {
         fs.close(take f) else {}
         return fs.open_mode(p, 3) else |e| {
             (mut failed).push(code_of("{e}"))
-            none
+            fs.File { fd: -1 }
         }
     }
     if !cr || fs.exists(p) {
         if !cr {
             let _ = fs.stat(p) else |e| {
                 (mut failed).push(code_of("{e}"))
-                return none
+                return fs.File { fd: -1 }
             }
         }
         return fs.open_mode(p, if app then 2 else 3) else |e| {
             (mut failed).push(code_of("{e}"))
-            none
+            fs.File { fd: -1 }
         }
     }
     let made = fs.create_new_with_mode(p, perm) else |e| {
         if "{e}" != "exists" {
             (mut failed).push(code_of("{e}"))
-            return none
+            return fs.File { fd: -1 }
         }
         fs.open_mode(p, if app then 2 else 3) else |e2| {
             (mut failed).push(code_of("{e2}"))
-            none
+            fs.File { fd: -1 }
         }
     }
     made
@@ -295,7 +294,7 @@ fn open_file(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
         return status(id, 4)
     }
     st.files[claim.index] = copy f
-    st.paths[claim.index] = wire.bytes_of(p)
+    st.paths[claim.index] = copy wire.bytes_of(p)
     st.append[claim.index] = flags / 4 % 2 == 1
     handle_reply(id, claim.token)
 }
@@ -308,11 +307,11 @@ fn close_handle(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     }
     let kind = st.table.slots[i].kind
     sftp.release(mut st.table, h)
-    st.names[i] = List[fs.Entry]()
+    (mut st.names[i]).reset()
     st.cursor[i] = 0
     if kind == 1 {
         var f = copy st.files[i]
-        st.files[i] = fs.File { fd: -1 }
+        st.files[i].fd = -1
         fs.close(take f) else {
             return status(id, 4)
         }
@@ -320,7 +319,7 @@ fn close_handle(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     status(id, 0)
 }
 
-fn read_handle(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
+fn read_handle(st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     let h = wire.read_string(mut r) else List[byte]()
     let off = wire.read_u64(mut r) else 0
     let len = wire.read_u32(mut r) else 0
@@ -346,7 +345,7 @@ fn read_handle(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     out
 }
 
-fn write_handle(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
+fn write_handle(st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     let h = wire.read_string(mut r) else List[byte]()
     let off = wire.read_u64(mut r) else 0
     let data = wire.read_string(mut r) else List[byte]()
@@ -376,7 +375,7 @@ fn stat_path(id: int, mut r: wire.Reader, follow: bool) -> List[byte] {
     attrs_reply(id, info)
 }
 
-fn fstat_handle(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
+fn fstat_handle(st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     let h = wire.read_string(mut r) else List[byte]()
     let i = sftp.find(st.table, h, 0, 0)
     if i < 0 {
@@ -433,10 +432,11 @@ fn apply(id: int, p: str, mut f: fs.File, has_file: bool, a: Attrs) -> List[byte
 fn setstat_path(id: int, mut r: wire.Reader) -> List[byte] {
     let p = path_of(mut r)
     let a = read_attrs(mut r)
-    apply(id, p, fs.File { fd: -1 }, false, a)
+    var g = fs.File { fd: -1 }
+    apply(id, p, mut g, false, a)
 }
 
-fn setstat_handle(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
+fn setstat_handle(st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     let h = wire.read_string(mut r) else List[byte]()
     let a = read_attrs(mut r)
     let i = sftp.find(st.table, h, 0, 0)
@@ -445,7 +445,8 @@ fn setstat_handle(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     }
     let p = str_from_utf8(st.paths[i]) else ""
     let is_file = st.table.slots[i].kind == 1
-    apply(id, p, copy st.files[i], is_file, a)
+    var f = copy st.files[i]
+    apply(id, p, mut f, is_file, a)
 }
 
 fn open_dir(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
@@ -472,7 +473,7 @@ fn open_dir(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     }
     st.names[claim.index] = copy es
     st.cursor[claim.index] = 0
-    st.paths[claim.index] = wire.bytes_of(p)
+    st.paths[claim.index] = copy wire.bytes_of(p)
     handle_reply(id, claim.token)
 }
 
@@ -495,7 +496,7 @@ fn read_dir(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
     wire.put_u32(mut out, n)
     var k = 0
     while k < n {
-        let e = st.names[i][at + k]
+        let e = copy st.names[i][at + k]
         wire.put_string(mut out, e.name)
         let name = str_from_utf8(e.name) else ""
         var shown = false
@@ -566,12 +567,12 @@ fn answer(mut st: Server, packet: List[byte]) -> sftp.Reply {
     let data = match kind {
         3 => open_file(mut st, id, mut r),
         4 => close_handle(mut st, id, mut r),
-        5 => read_handle(mut st, id, mut r),
-        6 => write_handle(mut st, id, mut r),
+        5 => read_handle(st, id, mut r),
+        6 => write_handle(st, id, mut r),
         7 => stat_path(id, mut r, false),
-        8 => fstat_handle(mut st, id, mut r),
+        8 => fstat_handle(st, id, mut r),
         9 => setstat_path(id, mut r),
-        10 => setstat_handle(mut st, id, mut r),
+        10 => setstat_handle(st, id, mut r),
         11 => open_dir(mut st, id, mut r),
         12 => read_dir(mut st, id, mut r),
         14 => make_dir(id, mut r),
