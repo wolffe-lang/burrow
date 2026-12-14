@@ -174,8 +174,10 @@ What it does, and what it refuses:
   `GIT_PROTOCOL`, never `SSH_CONNECTION` or a forced command's
   `SSH_ORIGINAL_COMMAND`. Only the first `SetEnv` line counts, and in it the
   first value of a name; a malformed line, the first or a later one, stops
-  burrowd at start, `config_unsupported` by file and line. A subsystem,
-  X11, the agent and every forwarding are refused by name, and the program
+  burrowd at start, `config_unsupported` by file and line. The `sftp`
+  subsystem is served, so OpenSSH's `scp` and `sftp` put and get files
+  ([docs/SFTP.md](docs/SFTP.md)); any other subsystem (and `sftp` under a
+  forced command), X11, the agent and every forwarding are refused by name, and the program
   still runs where `sshd` runs it. `XDG_RUNTIME_DIR` is set to
   `/run/user/UID` when that is a directory (not a link) owned by the
   account with mode 0700, and left unset otherwise, as PAX's console login
@@ -576,7 +578,8 @@ known_hosts names, FIPS 180-4 and RFC 2104 with NIST's published vectors.
 No SHA-1 or HMAC library's source is read. The private SFTP protocol core
 also reads `draft-ietf-secsh-filexfer-02` (version 3) and the limits extension
 in `PROTOCOL` §4.8, listed in [SOURCES](docs/SOURCES.md#sftp-protocol-core).
-That core is not yet connected to burrowd; subsystem requests remain refused.
+burrowd serves it as the `sftp` subsystem through `src/sftpd`, under the
+contract in [docs/SFTP.md](docs/SFTP.md).
 
 **Never read:** any `.c` or `.h` file of OpenSSH, nor the code or tests of
 any other ssh implementation (dropbear, libssh, libssh2, Go's
