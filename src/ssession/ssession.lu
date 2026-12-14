@@ -70,6 +70,7 @@ use ptyhost
 use refuse
 use schannel
 use sconfig
+use sftpd
 use transport
 use wire
 
@@ -297,8 +298,12 @@ fn start_on_pty(plan: Plan, ch: schannel.Chan, tty: Running) -> Running ! refuse
 }
 
 // The command's process, forked and exec'd with its three pipes, or on the
-// session's pty.
-fn start_command(plan: Plan, ch: schannel.Chan, tty: Running) -> Running ! refuse.Refusal {
+// session's pty; or the `sftp` subsystem, forked with three pipes and no
+// exec (`sock` is the connection's socket, which its child closes).
+fn start_command(plan: Plan, ch: schannel.Chan, tty: Running, sock: int) -> Running ! refuse.Refusal {
+    if ch.subsystem {
+        return start_sftp(plan, sock)
+    }
     if tty.pty {
         return start_on_pty(plan, ch, tty)
     }
@@ -338,6 +343,71 @@ fn start_command(plan: Plan, ch: schannel.Chan, tty: Running) -> Running ! refus
         os_exec(plan.shell, c.argv, envs, c.fds) else {}
         fs.write(mut errf, "{plan.shell}: cannot be executed\n") else {}
         process.exit(1)
+    }
+    var r = copy pin.read
+    fs.close(take r) else {}
+    var w1 = copy pout.write
+    fs.close(take w1) else {}
+    var w2 = copy perr.write
+    fs.close(take w2) else {}
+    var w = copy pin.write
+    fs.set_nonblock(mut w, true) else {}
+    Running {
+        child: copy f.child,
+        running: true,
+        stdin: w,
+        stdout: copy pout.read,
+        stderr: copy perr.read,
+        in_open: true,
+        out_eof: false,
+        err_eof: false,
+        status: -1,
+        pty: false,
+        pty_open: false,
+        master: fs.File { fd: -1 },
+        slave_fd: fs.File { fd: -1 },
+        slave: List[byte](),
+    }
+}
+
+// docs/SFTP.md: the subsystem in a fork of this session, as the user, with
+// no exec. It leads a session of its own in the user's home (else /), its
+// signals at their defaults but SIGPIPE ignored, and closes every pipe end
+// that is not its own, the connection's socket and the monitor's pipe.
+fn start_sftp(plan: Plan, sock: int) -> Running ! refuse.Refusal {
+    let pin = process.pipe() else { return io }
+    let pout = process.pipe() else { return io }
+    let perr = process.pipe() else { return io }
+    let f = process.fork() else { return io }
+    if process.is_child(f) {
+        ptyhost.lead_session() else {
+            process.exit(1)
+        }
+        default_signals()
+        signal.ignore(signal.broken_pipe()) else {}
+        if plan.drop {
+            process.set_ids(plan.uid, plan.gid, plan.groups) else {
+                process.exit(1)
+            }
+        }
+        env.set_cwd(plan.home) else {
+            env.set_cwd("/") else {}
+        }
+        var w = copy pin.write
+        fs.close(take w) else {}
+        var r1 = copy pout.read
+        fs.close(take r1) else {}
+        var r2 = copy perr.read
+        fs.close(take r2) else {}
+        var e2 = copy perr.write
+        fs.close(take e2) else {}
+        var s = fs.File { fd: sock }
+        fs.close(take s) else {}
+        if plan.notify.fd >= 0 {
+            var n = copy plan.notify
+            fs.close(take n) else {}
+        }
+        process.exit(sftpd.serve(copy pin.read, copy pout.write))
     }
     var r = copy pin.read
     fs.close(take r) else {}
@@ -483,7 +553,7 @@ fn on_message(
         pr.status = 254
     } else if s.start {
         var ok = true
-        let got = start_command(plan, ch, pr) else |e| {
+        let got = start_command(plan, ch, pr, transport.sock_fd(c)) else |e| {
             ok = false
             say(plan, "exec_failed: {e}")
             none_running()
@@ -706,6 +776,9 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
     signal.ignore(signal.broken_pipe()) else {}
     if plan.pty {
         schannel.allow_pty(mut ch)
+    }
+    if !plan.forced {
+        schannel.allow_sftp(mut ch)
     }
     var pr = none_running()
     var pending = List[byte]()
