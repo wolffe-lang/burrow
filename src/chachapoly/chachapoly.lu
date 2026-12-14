@@ -72,6 +72,51 @@ pub fn seal(k: Keys, seq: int, frame: List[byte]) -> List[byte] {
     out
 }
 
+// One byte XOR, in the `wrapping[u64]` domain as std's own.
+fn xor8(a: int, b: int) -> int {
+    ((a as wrapping[u64] ^ b as wrapping[u64]) & 0xff) as int
+}
+
+/// `seal(k, seq, packet.frame(payload, padding))`, the frame never made:
+/// the padding length, the payload and the padding are each read where
+/// they lie and XORed with K_2's keystream straight into the output, one
+/// 64-byte block from chacha20 at a time. The output is the one list
+/// past the keystream's; a sealed packet's bytes are copied once.
+pub fn seal_payload(k: Keys, seq: int, payload: List[byte], padding: List[byte]) -> List[byte] {
+    let n = nonce(seq)
+    let body = 1 + payload.len + padding.len
+    var head = List[byte]()
+    wire.put_u32(mut head, body)
+    var out = List[byte]()
+    (mut out).reserve(4 + body + tag_len())
+    wire.put_raw(mut out, chacha20.stream_xor(k.header, 0, n, head))
+    var ks = chacha20.block(k.main, 1, n)
+    (mut out).push(xor8(padding.len, ks[0] as int) as byte)
+    var pos = 1
+    var i = 0
+    while i < payload.len {
+        if pos & 63 == 0 {
+            ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+        }
+        (mut out).push(xor8(payload[i] as int, ks[pos & 63] as int) as byte)
+        pos += 1
+        i += 1
+    }
+    i = 0
+    while i < padding.len {
+        if pos & 63 == 0 {
+            ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+        }
+        (mut out).push(xor8(padding[i] as int, ks[pos & 63] as int) as byte)
+        pos += 1
+        i += 1
+    }
+    let otk = chacha20.block(k.main, 0, n)
+    let tag = chacha20.poly1305(otk[0..32], out)
+    wire.put_raw(mut out, tag)
+    out
+}
+
 /// The plaintext packet length from its 4 encrypted bytes. It is not
 /// yet authenticated: the caller bounds it, then `open` checks the tag
 /// over these same bytes.
