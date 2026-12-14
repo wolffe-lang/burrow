@@ -363,7 +363,7 @@ fn write_handle(st: Server, id: int, mut r: wire.Reader) -> List[byte] {
             return status(id, 4)
         }
     }
-    fs.write_chunk(mut f, data) else {
+    fs.write_chunk(mut f, if data.len > 0 then data[0..data.len - 1] else data) else {
         return status(id, 4)
     }
     status(id, 0)
