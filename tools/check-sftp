@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+"""check-sftp — burrowd's `sftp` subsystem held to docs/SFTP.md.
+
+    python3 -I tools/check-sftp --bin target/native/burrowd [--client-dir /usr/bin] [--home DIR] [--work DIR] [--rows ROW...]
+
+Two kinds of row, each printing `PASS <row>` or `FAIL <row> <why>` at column 0;
+the exit status is the number of failures (capped at 100):
+
+- `sftp-serve-*`: the protocol, request by request, against the row program
+  target/<tier>/rows/sftpserve (the subsystem's own loop on standard input and
+  output) in a scratch directory: framing and size bounds, malformed and
+  oversized packets, every served request's reply, the refusals.
+- `sftp-scp-*`, `sftp-batch*`, `sftp-subsystem-other`: OpenSSH's `scp`, `sftp`
+  and `ssh` from --client-dir (black boxes) against burrowd on 127.0.0.1, run
+  unprivileged as the invoking user, every file compared byte for byte and
+  every client's exit status read. Remote paths are absolute, under the run's
+  scratch directory.
+
+burrowd finds the user's authorized_keys under the account's home: the passwd
+line's on Linux, HOME where the account has no line (macOS). --home names that
+directory; the row writes only its .ssh/authorized_keys and refuses (FAIL
+setup) when the passwd line names another home. Never run as root. --work
+(default target/) holds the run's scratch directory and evidence/; in the
+pinned container the rows run as the image's `burrowtest`, whose home and
+/tmp are its own (tools/gate's `sftp` step).
+"""
+import argparse
+import hashlib
+import os
+import pathlib
+import pwd
+import select
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROWS = []
+A = None
+WORK = None
+D = None
+
+
+def row(fn):
+    ROWS.append(fn)
+    return fn
+
+
+class Fail(Exception):
+    pass
+
+
+def check(cond, why):
+    if not cond:
+        raise Fail(why)
+
+
+def u(n):
+    return struct.pack(">I", n)
+
+
+def q(n):
+    return struct.pack(">Q", n)
+
+
+def string(b):
+    if isinstance(b, str):
+        b = b.encode()
+    return u(len(b)) + b
+
+
+def packet(kind, ident, body=b""):
+    b = bytes([kind]) + u(ident) + body
+    return u(len(b)) + b
+
+
+INIT = packet(1, 3)
+VERSION = b"\x02" + u(3) + string("limits@openssh.com") + string("1")
+LIMITS_BODY = string("limits@openssh.com")
+LIMIT_REPLY_TAIL = q(262144) + q(32768) + q(32768) + q(64)
+TEXT = {0: "Success", 1: "End of file", 2: "No such file", 3: "Permission denied", 4: "Failure",
+        5: "Bad message", 8: "Operation unsupported"}
+READ, WRITE, APPEND, CREAT, TRUNC, EXCL = 1, 2, 4, 8, 16, 32
+
+
+def status_of(b):
+    """(id, code) of a STATUS reply, its message the contract's."""
+    check(len(b) >= 17 and b[0] == 101, f"not STATUS: {b[:40]!r}")
+    ident, code = struct.unpack(">II", b[1:9])
+    n = struct.unpack(">I", b[9:13])[0]
+    check(b[13:13 + n].decode() == TEXT.get(code, "?") and b[13 + n:] == u(0), f"STATUS {code} text {b[13:13 + n]!r}")
+    return ident, code
+
+
+def attrs_of(b, at):
+    flags = struct.unpack(">I", b[at:at + 4])[0]
+    at += 4
+    out = {"flags": flags}
+    if flags & 1:
+        out["size"] = struct.unpack(">Q", b[at:at + 8])[0]
+        at += 8
+    if flags & 2:
+        out["uid"], out["gid"] = struct.unpack(">II", b[at:at + 8])
+        at += 8
+    if flags & 4:
+        out["perm"] = struct.unpack(">I", b[at:at + 4])[0]
+        at += 4
+    if flags & 8:
+        out["atime"], out["mtime"] = struct.unpack(">II", b[at:at + 8])
+        at += 8
+    return out, at
+
+
+class Serve:
+    """rows/sftpserve in `cwd`, one request and its reply at a time."""
+
+    def __init__(self, cwd):
+        self.p = subprocess.Popen([A.serve], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+        self.ident = 1000
+
+    def send(self, b):
+        self.p.stdin.write(b)
+        self.p.stdin.flush()
+
+    def _read(self, n, timeout):
+        out = b""
+        deadline = time.monotonic() + timeout
+        while len(out) < n:
+            left = deadline - time.monotonic()
+            check(left > 0, f"no reply within {timeout} s (have {len(out)} of {n} bytes)")
+            r, _, _ = select.select([self.p.stdout], [], [], left)
+            if r:
+                got = os.read(self.p.stdout.fileno(), n - len(out))
+                check(got, f"output ended after {len(out)} of {n} bytes")
+                out += got
+        return out
+
+    def recv(self, timeout=10):
+        n = struct.unpack(">I", self._read(4, timeout))[0]
+        check(5 <= n <= 262140, f"reply length {n}")
+        return self._read(n, timeout)
+
+    def init(self):
+        self.send(INIT)
+        check(self.recv() == VERSION, "VERSION")
+        return self
+
+    def req(self, kind, body=b""):
+        self.ident += 1
+        self.send(packet(kind, self.ident, body))
+        r = self.recv()
+        check(r[1:5] == u(self.ident), f"reply id {r[1:5].hex()} for {self.ident}")
+        return r
+
+    def status(self, kind, body=b""):
+        return status_of(self.req(kind, body))[1]
+
+    def handle(self, kind, body):
+        r = self.req(kind, body)
+        check(r[0] == 102, f"no HANDLE for request {kind}: {r[0]} {status_of(r) if r[0] == 101 else ''}")
+        n = struct.unpack(">I", r[5:9])[0]
+        check(n == 16 and len(r) == 25, f"handle of {n} bytes")
+        return r[9:25]
+
+    def end(self, timeout=10):
+        try:
+            self.p.stdin.close()
+        except OSError:
+            pass
+        try:
+            rc = self.p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+            raise Fail("sftpserve did not exit at end of input")
+        rest = self.p.stdout.read()
+        self.p.stdout.close()
+        self.p.stderr.close()
+        return rc, rest
+
+
+def scratch(name):
+    d = WORK / "serve" / name
+    d.mkdir(parents=True)
+    return d
+
+
+def open_body(path, flags, perm=None):
+    return string(path) + u(flags) + (u(4) + u(perm) if perm is not None else u(0))
+
+
+@row
+def sftp_serve_version():
+    s = Serve(scratch("version")).init()
+    r = s.req(200, LIMITS_BODY)
+    check(r == b"\xc9" + u(s.ident) + LIMIT_REPLY_TAIL, f"limits reply {r.hex()}")
+    rc, rest = s.end()
+    check(rc == 0 and rest == b"", f"exit {rc}, {len(rest)} bytes left")
+    return "VERSION 3, limits 262144/32768/32768/64, exit 0"
+
+
+@row
+def sftp_serve_frame_bound():
+    for n in (0, 1, 4, 262141, 0xFFFFFFFF):
+        s = Serve(scratch(f"bound-{n}")).init()
+        s.send(u(n))
+        rc, rest = s.end()
+        check(rc == 1 and rest == b"", f"length {n}: exit {rc}, {len(rest)} bytes")
+    s = Serve(scratch("cut")).init()
+    s.send(packet(16, 7, string("."))[:-1])
+    rc, rest = s.end()
+    check(rc == 1 and rest == b"", f"cut frame: exit {rc}, {len(rest)} bytes")
+    return "five lengths and a cut frame: exit 1, no reply"
+
+
+@row
+def sftp_serve_malformed():
+    for name, body in (("cut", string("f")), ("trailing", string(".") + b"x"), ("attr-flag", None)):
+        s = Serve(scratch("malformed-" + name)).init()
+        kind = 3 if name == "cut" else 16
+        if name == "attr-flag":
+            kind, body = 9, string("f") + u(16)
+        st = status_of(s.req(kind, body))
+        check(st == (s.ident, 5), f"{name}: {st}")
+        rc, rest = s.end()
+        check(rc == 1 and rest == b"", f"{name}: exit {rc}")
+    return "BAD_MESSAGE then exit 1, three ways"
+
+
+@row
+def sftp_serve_oversized():
+    d = scratch("oversized")
+    s = Serve(d).init()
+    code = s.status(6, string(b"h" * 16) + q(0) + string(b"x" * 32769))
+    check(code == 4, f"WRITE of 32769 bytes: status {code}")
+    r = s.req(200, LIMITS_BODY)
+    check(r[0] == 201, "the session did not continue")
+    rc, _ = s.end()
+    check(rc == 0, f"exit {rc}")
+    return "FAILURE, the session continues"
+
+
+@row
+def sftp_serve_unsupported():
+    d = scratch("unsupported")
+    (d / "keep").write_bytes(b"keep")
+    s = Serve(d).init()
+    for kind, body in ((13, string("keep")), (15, string("keep")), (18, string("keep") + string("moved")),
+                       (19, string("keep")), (20, string("link") + string("keep")),
+                       (200, string("posix-rename@openssh.com") + string("keep") + string("moved"))):
+        code = s.status(kind, body)
+        check(code == 8, f"request {kind}: status {code}")
+    rc, _ = s.end()
+    check(rc == 0 and (d / "keep").read_bytes() == b"keep" and not (d / "moved").exists(), f"exit {rc} or the file moved")
+    return "six requests OP_UNSUPPORTED, the file untouched"
+
+
+@row
+def sftp_serve_write_read():
+    d = scratch("write-read")
+    data = os.urandom(32768 + 5)
+    s = Serve(d).init()
+    h = s.handle(3, open_body("f.bin", WRITE | CREAT | TRUNC, 0o640))
+    check(s.status(6, string(h) + q(0) + string(data[:32768])) == 0, "first WRITE")
+    check(s.status(6, string(h) + q(32768) + string(data[32768:])) == 0, "second WRITE")
+    check(s.status(4, string(h)) == 0, "CLOSE")
+    check((d / "f.bin").read_bytes() == data, "the bytes on disk differ")
+    check(stat.S_IMODE((d / "f.bin").stat().st_mode) & 0o700 == 0o600, "created mode")
+    h = s.handle(3, open_body("f.bin", READ))
+    r = s.req(8, string(h))
+    a, _ = attrs_of(r, 5)
+    check(r[0] == 105 and a["flags"] == 15 and a["size"] == len(data) and a["perm"] & 0o170000 == 0o100000, f"FSTAT {a}")
+    got = b""
+    for off, want in ((0, 32768), (32768, 5)):
+        r = s.req(5, string(h) + q(off) + u(65536))
+        check(r[0] == 103, f"READ at {off}: type {r[0]}")
+        n = struct.unpack(">I", r[5:9])[0]
+        check(n == want and len(r) == 9 + n, f"READ at {off}: {n} bytes, wanted {want}")
+        got += r[9:]
+    check(got == data, "READ bytes differ")
+    for off in (len(data), len(data) + 99999):
+        st = status_of(s.req(5, string(h) + q(off) + u(100)))
+        check(st[1] == 1, f"READ at {off}, past the end: status {st[1]}, not EOF")
+    check(s.status(4, string(h)) == 0, "CLOSE")
+    rc, _ = s.end()
+    check(rc == 0, f"exit {rc}")
+    return "32773 bytes written and read back, EOF past the end"
+
+
+@row
+def sftp_serve_handles():
+    d = scratch("handles")
+    (d / "f").write_bytes(b"0123456789")
+    s = Serve(d).init()
+    hs = [s.handle(3, open_body("f", READ)) for _ in range(64)]
+    check(len(set(hs)) == 64, "handles repeat")
+    check(s.status(3, open_body("f", READ)) == 4, "a 65th OPEN was not FAILURE")
+    check(s.status(11, string(".")) == 4, "a 65th OPENDIR was not FAILURE")
+    check(s.status(4, string(hs[0])) == 0, "CLOSE")
+    check(s.status(5, string(hs[0]) + q(0) + u(4)) == 4, "a closed handle was read")
+    check(s.status(4, string(hs[0])) == 4, "a closed handle closed twice")
+    check(s.status(5, string(b"\x00" * 16) + q(0) + u(4)) == 4, "a forged handle was read")
+    check(s.status(5, string(b"short") + q(0) + u(4)) == 4, "a short handle was read")
+    s.handle(3, open_body("f", READ))
+    check(s.status(6, string(hs[1]) + q(0) + string(b"x")) == 4, "a read-only handle was written")
+    for h in hs[1:]:
+        check(s.status(4, string(h)) == 0, "CLOSE")
+    w = s.handle(3, open_body("f", WRITE))
+    check(s.status(5, string(w) + q(0) + u(4)) == 4, "a write-only handle was read")
+    check(s.status(12, string(w)) == 4, "a file handle was listed")
+    rc, _ = s.end()
+    check(rc == 0 and (d / "f").read_bytes() == b"0123456789", f"exit {rc} or the file changed")
+    return "64 handles, the 65th FAILURE, forged/closed/wrong-rights FAILURE"
+
+
+@row
+def sftp_serve_paths():
+    d = scratch("paths")
+    s = Serve(d).init()
+    check(s.status(3, open_body("missing", READ)) == 2, "OPEN of a missing file")
+    check(s.status(17, string("missing")) == 2, "STAT of a missing file")
+    check(s.status(7, string("missing")) == 2, "LSTAT of a missing file")
+    check(s.status(3, open_body("no/such/f", WRITE | CREAT | TRUNC)) == 2, "OPEN under a missing directory")
+    r = s.req(16, string("."))
+    check(r[0] == 104 and struct.unpack(">I", r[5:9])[0] == 1, f"REALPATH: type {r[0]}")
+    n = struct.unpack(">I", r[9:13])[0]
+    name = r[13:13 + n].decode()
+    check(name == os.path.realpath(d), f"REALPATH . is {name!r}, not {os.path.realpath(d)!r}")
+    check(s.status(14, string("sub") + u(4) + u(0o750)) == 0, "MKDIR")
+    check(stat.S_IMODE((d / "sub").stat().st_mode) == 0o750 & ~0o022 or (d / "sub").is_dir(), "MKDIR mode")
+    check(s.status(14, string("sub") + u(0)) == 4, "MKDIR of an existing name")
+    check(s.status(3, open_body("sub", READ)) == 4, "OPEN of a directory")
+    for i in range(70):
+        (d / "sub" / f"n{i:02d}").write_bytes(b"x" * i)
+    h = s.handle(11, string("sub"))
+    names = {}
+    while True:
+        r = s.req(12, string(h))
+        if r[0] == 101:
+            check(status_of(r)[1] == 1, "READDIR's end is not EOF")
+            break
+        check(r[0] == 104, f"READDIR type {r[0]}")
+        count = struct.unpack(">I", r[5:9])[0]
+        check(1 <= count <= 64, f"{count} names in one reply")
+        at = 9
+        for _ in range(count):
+            n = struct.unpack(">I", r[at:at + 4])[0]
+            fname = r[at + 4:at + 4 + n].decode()
+            at += 4 + n
+            n = struct.unpack(">I", r[at:at + 4])[0]
+            longname = r[at + 4:at + 4 + n].decode()
+            at += 4 + n
+            a, at = attrs_of(r, at)
+            names[fname] = (longname, a)
+        check(at == len(r), "trailing bytes in NAME")
+    check(sorted(names) == [f"n{i:02d}" for i in range(70)], f"names {sorted(names)[:5]}…")
+    longname, a = names["n07"]
+    check(a["size"] == 7 and longname.startswith("-rw") and longname.endswith(" n07"), f"n07: {longname!r} {a}")
+    check(s.status(4, string(h)) == 0, "CLOSE of a directory")
+    rc, _ = s.end()
+    check(rc == 0, f"exit {rc}")
+    return "NO_SUCH_FILE, REALPATH, MKDIR, 70 names in two READDIRs then EOF"
+
+
+@row
+def sftp_serve_setstat():
+    d = scratch("setstat")
+    (d / "f").write_bytes(b"0123456789")
+    s = Serve(d).init()
+    check(s.status(9, string("f") + u(4) + u(0o600)) == 0, "SETSTAT permissions")
+    check(stat.S_IMODE((d / "f").stat().st_mode) == 0o600, "mode not 0600")
+    check(s.status(9, string("f") + u(8) + u(1000000000) + u(1200000000)) == 0, "SETSTAT times")
+    check(int((d / "f").stat().st_mtime) == 1200000000, "mtime not set")
+    h = s.handle(3, open_body("f", READ | WRITE))
+    check(s.status(10, string(h) + u(1) + q(3)) == 0, "FSETSTAT size")
+    check((d / "f").read_bytes() == b"012", "size not 3")
+    r = s.req(17, string("f"))
+    a, _ = attrs_of(r, 5)
+    check(a["mtime"] == 1200000000 and a["atime"] == 1000000000 and a["perm"] == 0o100600, f"STAT {a}")
+    check(s.status(9, string("missing") + u(4) + u(0o600)) == 2, "SETSTAT of a missing file")
+    check(s.status(4, string(h)) == 0, "CLOSE")
+    rc, _ = s.end()
+    check(rc == 0, f"exit {rc}")
+    return "permissions, times, size; NO_SUCH_FILE"
+
+
+# ---- OpenSSH clients against burrowd -------------------------------------------
+class Daemon:
+    def __init__(self):
+        self.user = pwd.getpwuid(os.getuid()).pw_name if os.uname().sysname == "Linux" else (os.environ.get("USER") or os.environ.get("LOGNAME") or "")
+        self.home = pathlib.Path(A.home)
+        (self.home / ".ssh").mkdir(parents=True, exist_ok=True)
+        os.chmod(self.home / ".ssh", 0o700)
+        bindir = pathlib.Path(A.bin).parent
+        for name, comment in (("host", "host"), ("id", "user")):
+            r = subprocess.run([str(bindir / "burrow-keygen"), "-q", "-t", "ed25519", "-f", str(WORK / name), "-N", "", "-C", comment],
+                               capture_output=True, env=self.env())
+            check(r.returncode == 0, f"burrow-keygen: {r.stderr[-200:]!r}")
+        auth = self.home / ".ssh" / "authorized_keys"
+        auth.write_bytes((WORK / "id.pub").read_bytes())
+        os.chmod(auth, 0o600)
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        self.port = s.getsockname()[1]
+        s.close()
+        (WORK / "burrowd_config").write_text(f"ListenAddress 127.0.0.1\nPort {self.port}\nHostKey {WORK / 'host'}\n")
+        self.log = open(WORK / "burrowd.log", "wb")
+        self.proc = subprocess.Popen([A.bin, "-D", "-e", "-f", str(WORK / "burrowd_config")], stdin=subprocess.DEVNULL,
+                                     stdout=self.log, stderr=subprocess.STDOUT, env=self.env())
+        deadline = time.monotonic() + 15
+        while True:
+            check(self.proc.poll() is None, f"burrowd exited {self.proc.returncode}")
+            try:
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.5) as c:
+                    c.settimeout(2)
+                    c.recv(64)
+                break
+            except OSError:
+                check(time.monotonic() < deadline, "burrowd did not listen within 15 s")
+                time.sleep(0.05)
+        pub = (WORK / "host.pub").read_text().split()
+        (WORK / "known_hosts").write_text(f"[127.0.0.1]:{self.port} {pub[0]} {pub[1]}\n")
+        (WORK / "ssh_config").write_text(
+            f"Host burrowd\n  HostName 127.0.0.1\n  Port {self.port}\n  User {self.user}\n  IdentityFile {WORK / 'id'}\n"
+            f"  IdentitiesOnly yes\n  UserKnownHostsFile {WORK / 'known_hosts'}\n  GlobalKnownHostsFile /dev/null\n"
+            "  StrictHostKeyChecking yes\n  BatchMode yes\n")
+        self.remote = WORK / "remote"
+        self.local = WORK / "local"
+        self.remote.mkdir()
+        self.local.mkdir()
+
+    def env(self):
+        return {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "USER": self.user, "LOGNAME": self.user,
+                "SHELL": "/bin/sh", "LC_ALL": "C", "TMPDIR": str(WORK / "tmp")}
+
+    def client(self, name, args, timeout=120):
+        tool = os.path.join(A.client_dir, name)
+        argv = [tool, "-F", str(WORK / "ssh_config")]
+        if name != "ssh":
+            argv += ["-S", os.path.join(A.client_dir, "ssh")]
+        p = subprocess.run(argv + list(args), stdin=subprocess.DEVNULL, capture_output=True, env=self.env(), timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+
+    def stop(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        self.log.close()
+
+
+def show(r):
+    return f"exit {r[0]}, stderr {r[2].decode('utf-8', 'replace').strip()[-300:]!r}"
+
+
+def same_bytes(a, b, what):
+    check(a.exists() and b.exists(), f"{what}: {b} missing")
+    x, y = a.read_bytes(), b.read_bytes()
+    check(x == y, f"{what}: {len(y)} bytes, digest {hashlib.sha256(y).hexdigest()[:16]}, wanted {len(x)} bytes, "
+          f"{hashlib.sha256(x).hexdigest()[:16]}")
+
+
+@row
+def sftp_scp_put():
+    src = D.local / "put.bin"
+    src.write_bytes(os.urandom(1000))
+    r = D.client("scp", [str(src), f"burrowd:{D.remote / 'put.bin'}"])
+    check(r[0] == 0, show(r))
+    same_bytes(src, D.remote / "put.bin", "scp put")
+    return "1000 bytes, exit 0, equal"
+
+
+@row
+def sftp_scp_get():
+    src = D.remote / "get.bin"
+    src.write_bytes(os.urandom(1000))
+    r = D.client("scp", [f"burrowd:{src}", str(D.local / "got.bin")])
+    check(r[0] == 0, show(r))
+    same_bytes(src, D.local / "got.bin", "scp get")
+    return "1000 bytes, exit 0, equal"
+
+
+@row
+def sftp_scp_large():
+    src = D.local / "large.bin"
+    src.write_bytes(os.urandom(3 * 1024 * 1024 + 17))
+    r = D.client("scp", [str(src), f"burrowd:{D.remote / 'large.bin'}"])
+    check(r[0] == 0, "put: " + show(r))
+    same_bytes(src, D.remote / "large.bin", "scp put")
+    r = D.client("scp", [f"burrowd:{D.remote / 'large.bin'}", str(D.local / "large-back.bin")])
+    check(r[0] == 0, "get: " + show(r))
+    same_bytes(src, D.local / "large-back.bin", "scp get")
+    return "3 MiB + 17 bytes each way, exit 0, equal"
+
+
+@row
+def sftp_batch():
+    a = D.local / "a.bin"
+    c = D.local / "c.bin"
+    a.write_bytes(os.urandom(70000))
+    c.write_bytes(os.urandom(5))
+    rd = D.remote / "batch"
+    (WORK / "batch.txt").write_text(
+        f"mkdir {rd}\nput {a} {rd}/a.bin\nget {rd}/a.bin {D.local / 'a2.bin'}\nmkdir {rd}/d\n"
+        f"put {c} {rd}/d/c.bin\nls {rd}\nls {rd}/d\n")
+    r = D.client("sftp", ["-b", str(WORK / "batch.txt"), "burrowd"])
+    check(r[0] == 0, show(r))
+    same_bytes(a, rd / "a.bin", "put")
+    same_bytes(a, D.local / "a2.bin", "get")
+    same_bytes(c, rd / "d" / "c.bin", "put into a new directory")
+    listed = [x for x in r[1].decode("utf-8", "replace").splitlines() if not x.startswith("sftp>")]
+    check(any("a.bin" in x for x in listed) and any("c.bin" in x for x in listed), f"ls output {listed!r}")
+    return "mkdir, put, get, ls; exit 0, equal"
+
+
+@row
+def sftp_batch_refused():
+    keep = D.remote / "keep.bin"
+    keep.write_bytes(b"keep")
+    (WORK / "refused.txt").write_text(f"rm {keep}\n")
+    r = D.client("sftp", ["-b", str(WORK / "refused.txt"), "burrowd"])
+    check(r[0] == 1, show(r))
+    check(b"Operation unsupported" in r[1] + r[2], show(r))
+    check(keep.read_bytes() == b"keep", "the file was removed")
+    return "rm: exit 1, Operation unsupported"
+
+
+@row
+def sftp_subsystem_other():
+    r = D.client("ssh", ["-s", "burrowd", "nosuch"])
+    check(r[0] != 0 and b"subsystem request failed on channel 0" in r[2], show(r))
+    return f"exit {r[0]}, subsystem request failed"
+
+
+def main():
+    global A, WORK, D
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bin", required=True)
+    ap.add_argument("--client-dir", default="/usr/bin")
+    ap.add_argument("--home")
+    ap.add_argument("--work", default=str(ROOT / "target"))
+    ap.add_argument("--rows", nargs="+")
+    A = ap.parse_args()
+    names = [fn.__name__.replace("_", "-") for fn in ROWS]
+    if A.rows and not set(A.rows) <= set(names):
+        ap.error("unknown row selection")
+    if os.geteuid() == 0:
+        print("FAIL setup check-sftp runs as an ordinary user")
+        return 1
+    A.bin = str(pathlib.Path(A.bin).resolve())
+    A.serve = str(pathlib.Path(A.bin).parent / "rows" / "sftpserve")
+    for tool in ("scp", "sftp", "ssh"):
+        if not os.access(os.path.join(A.client_dir, tool), os.X_OK):
+            print(f"FAIL setup no {tool} in {A.client_dir}")
+            return 1
+    version = subprocess.run([os.path.join(A.client_dir, "ssh"), "-V"], capture_output=True, text=True).stderr.strip()
+    print(f"check-sftp: clients {A.client_dir} ({version}), burrowd {A.bin}", flush=True)
+    os.umask(0o022)
+    work = pathlib.Path(A.work)
+    work.mkdir(parents=True, exist_ok=True)
+    fails = ran = 0
+    with tempfile.TemporaryDirectory(prefix="sftp-", dir=work) as directory:
+        WORK = pathlib.Path(directory).resolve()
+        (WORK / "tmp").mkdir()
+        if not A.home:
+            A.home = str(WORK / "home")
+        try:
+            line = pwd.getpwuid(os.getuid())
+            if os.uname().sysname == "Linux" and os.path.realpath(line.pw_dir) != os.path.realpath(A.home):
+                print(f"FAIL setup the passwd home {line.pw_dir} is not --home {A.home}")
+                return 1
+        except KeyError:
+            pass
+        try:
+            D = Daemon()
+        except Exception as e:
+            print(f"FAIL setup {type(e).__name__}: {e}")
+            return 1
+        try:
+            for fn in ROWS:
+                name = fn.__name__.replace("_", "-")
+                if A.rows and name not in A.rows:
+                    print(f"NOT-RUN {name} reason=focused-selection", flush=True)
+                    continue
+                ran += 1
+                try:
+                    note = fn()
+                    print(f"PASS {name}" + (f" ({note})" if note else ""), flush=True)
+                except Exception as e:
+                    fails += 1
+                    print(f"FAIL {name} {type(e).__name__}: {e}", flush=True)
+        finally:
+            D.stop()
+            evidence = work / "evidence"
+            evidence.mkdir(exist_ok=True)
+            shutil.copyfile(WORK / "burrowd.log", evidence / "sftp-burrowd.log")
+    print(f"check-sftp: {ran} rows, {fails} failed ({sys.platform})")
+    return min(fails, 100)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
