@@ -638,7 +638,7 @@ pub fn on(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
             ch.command.len == 0 &&
             !ch.shell {
             let name = wire.read_string(mut r) else { return malformed }
-            if (str_from_utf8(name) else "") == "sftp" {
+            if (str_from_utf8(name) else "") != "" {
                 ch.subsystem = true
                 s.start = true
                 s.want_reply = want
