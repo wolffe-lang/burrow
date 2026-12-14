@@ -135,8 +135,14 @@ pub fn seal(
         return sequence_wrapped
     }
     assert(padding.len == pad_len(payload.len, d.keyed), "packet: the padding is pad_len bytes")
-    let f = frame(payload, padding)
-    let out = if d.keyed then chachapoly.seal(d.keys, d.seq, f) else f
+    if !d.keyed {
+        let f = frame(payload, padding)
+        advance(mut d, f.len)
+        return f
+    }
+    // Keyed, the frame is never made: the seal reads the payload and the
+    // padding where they lie.
+    let out = chachapoly.seal_payload(d.keys, d.seq, payload, padding)
     advance(mut d, out.len)
     out
 }
