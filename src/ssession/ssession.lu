@@ -782,9 +782,7 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
     if plan.pty {
         schannel.allow_pty(mut ch)
     }
-    if !plan.forced {
-        schannel.allow_sftp(mut ch)
-    }
+    schannel.allow_sftp(mut ch)
     var pr = none_running()
     var pending = List[byte]()
     var flow = Flow { started: false, close_in: false }
