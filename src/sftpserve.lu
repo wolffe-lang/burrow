@@ -1,56 +1,11 @@
 //! member: false
 
-// burrowd's sftp subsystem on standard input and output, for tools/check-sftp.
-// A row program only, never installed. Until the subsystem is served this is the
-// I/O-free core, as src/sftpcoreprobe.lu, so the rows can be seen red.
-use sftp
-use wire
+// burrowd's sftp subsystem (src/sftpd) on standard input and output, in the
+// working directory, for tools/check-sftp. A row program only, never
+// installed or shipped.
+use sftpd
 use std.fs
 
 fn main() -> int {
-    var input = fs.stdin()
-    var output = fs.stdout()
-    var decoder = sftp.framer()
-    var session = sftp.session()
-    var input_ended = false
-    while !input_ended {
-        region turn {
-            let chunk = fs.read_chunk(mut input, 32768) else |e| match e {
-                eof => {
-                    input_ended = true
-                    List[byte]()
-                },
-                io => {
-                    eprint("sftp core probe: input failed")
-                    return 1
-                },
-            }
-            var pos = 0
-            while pos < chunk.len {
-                let got = sftp.feed(mut decoder, chunk[pos..chunk.len])
-                pos += got.used
-                if got.failed {
-                    eprint("sftp core probe: malformed frame")
-                    return 1
-                }
-                if got.complete {
-                    let reply = sftp.on(mut session, got.packet)
-                    if reply.data.len > 0 {
-                        var bytes = List[byte]()
-                        wire.put_u32(mut bytes, reply.data.len)
-                        wire.put_raw(mut bytes, reply.data)
-                        fs.write_chunk(mut output, bytes) else {
-                            eprint("sftp core probe: output failed")
-                            return 1
-                        }
-                    }
-                    if reply.fatal {
-                        eprint("sftp core probe: malformed request")
-                        return 1
-                    }
-                }
-            }
-        }
-    }
-    if sftp.ended(decoder) then 0 else 1
+    sftpd.serve(fs.stdin(), fs.stdout())
 }
