@@ -44,6 +44,8 @@ esac
 # process per connection, the one-process form, for tools/measure-server only.
 # And target/<tier>/rows/mkpw (src/mkpw.lu): a password on standard input
 # made into a `$7$` string, for the password rows' /etc/shadow lines.
+# And target/<tier>/rows/sftpserve (src/sftpserve.lu): burrowd's sftp
+# subsystem on standard input and output, for tools/check-sftp only.
 for tier in $tiers; do
     mkdir -p "target/$tier"
     if [ "$tier" != static ]; then
@@ -52,10 +54,12 @@ for tier in $tiers; do
             "$WOLF" build --release --deny-warnings src/kexprobe.lu -o "target/$tier/rows/kexprobe"
             "$WOLF" build --release --deny-warnings src/oneproc.lu -o "target/$tier/rows/burrowd-oneproc"
             "$WOLF" build --release --deny-warnings src/mkpw.lu -o "target/$tier/rows/mkpw"
+            "$WOLF" build --release --deny-warnings src/sftpserve.lu -o "target/$tier/rows/sftpserve"
         else
             "$WOLF" build --deny-warnings src/kexprobe.lu -o "target/$tier/rows/kexprobe"
             "$WOLF" build --deny-warnings src/oneproc.lu -o "target/$tier/rows/burrowd-oneproc"
             "$WOLF" build --deny-warnings src/mkpw.lu -o "target/$tier/rows/mkpw"
+            "$WOLF" build --deny-warnings src/sftpserve.lu -o "target/$tier/rows/sftpserve"
         fi
     fi
     if [ "$tier" = static ]; then
@@ -81,6 +85,6 @@ for tier in $tiers; do
     if [ "$tier" = static ]; then
         echo "build: target/$tier/burrow target/$tier/burrow-keygen target/$tier/burrowd"
     else
-        echo "build: target/$tier/burrow target/$tier/burrow-keygen target/$tier/burrowd target/$tier/rows/kexprobe target/$tier/rows/burrowd-oneproc target/$tier/rows/mkpw"
+        echo "build: target/$tier/burrow target/$tier/burrow-keygen target/$tier/burrowd target/$tier/rows/kexprobe target/$tier/rows/burrowd-oneproc target/$tier/rows/mkpw target/$tier/rows/sftpserve"
     fi
 done
