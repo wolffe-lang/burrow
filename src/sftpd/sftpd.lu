@@ -503,9 +503,26 @@ fn read_dir(mut st: Server, id: int, mut r: wire.Reader) -> List[byte] {
         if name != "" {
             let info = fs.lstat("{dir}/{name}") else |_| {
                 fs.Info {
-                    kind: -1, size: 0, modified_ms: 0, have: 0, mode: 0, nlink: 0, uid: 0, gid: 0, blocks: 0,
-                    dev: 0, ino: 0, rdev: 0, atime_s: 0, atime_ns: 0, mtime_s: 0, mtime_ns: 0, ctime_s: 0,
-                    ctime_ns: 0, btime_s: 0, btime_ns: 0,
+                    kind: -1,
+                    size: 0,
+                    modified_ms: 0,
+                    have: 0,
+                    mode: 0,
+                    nlink: 0,
+                    uid: 0,
+                    gid: 0,
+                    blocks: 0,
+                    dev: 0,
+                    ino: 0,
+                    rdev: 0,
+                    atime_s: 0,
+                    atime_ns: 0,
+                    mtime_s: 0,
+                    mtime_ns: 0,
+                    ctime_s: 0,
+                    ctime_ns: 0,
+                    btime_s: 0,
+                    btime_ns: 0,
                 }
             }
             if info.kind >= 0 {
