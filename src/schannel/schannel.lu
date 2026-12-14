@@ -38,8 +38,14 @@
 //! session to apply (`Step.resize`); one past 65535 is `window_malformed`.
 //! With none, `window-change` is taken and ignored.
 //!
+//! **The `sftp` subsystem** (§6.5, docs/SFTP.md): where the session allows
+//! it (`allow_sftp`: no forced command), `subsystem` named `sftp` before any
+//! program starts the subsystem (`Chan.subsystem`, `Step.start`), as `exec`
+//! starts a command.
+//!
 //! Refused, CHANNEL_FAILURE when a reply is wanted, and named in the log:
-//! `subsystem` (`subsystem_refused`), `x11-req` (`x11_refused`),
+//! `subsystem` (`subsystem_refused`: another name, a forced command, or
+//! after a program started), `x11-req` (`x11_refused`),
 //! `auth-agent-req@openssh.com` (`agent_refused`), `signal`
 //! (`signal_refused`), a second program, `exec` or `shell` after either
 //! (`exec_twice`; §6.5: "Only one of these requests can succeed per
@@ -100,6 +106,10 @@ pub struct Chan {
     command: List[byte],
     /// The program is the login shell (`shell`), not a command.
     shell: bool,
+    /// The program is the `sftp` subsystem (`src/sftpd`).
+    subsystem: bool,
+    /// The session may start the `sftp` subsystem (no forced command).
+    sftp_allowed: bool,
     /// A `pty-req` was refused on this channel.
     pty_asked: bool,
     /// The session may grant a pty (`PermitTTY`, the key's options).
@@ -146,6 +156,8 @@ pub fn sized(window: int) -> Chan {
         started: false,
         command: List[byte](),
         shell: false,
+        subsystem: false,
+        sftp_allowed: false,
         pty_asked: false,
         pty_allowed: false,
         pty: false,
@@ -254,6 +266,11 @@ fn nothing() -> Step {
         resize: false,
         info: "",
     }
+}
+
+/// The session may start the `sftp` subsystem on this channel.
+pub fn allow_sftp(mut ch: Chan) {
+    ch.sftp_allowed = true
 }
 
 /// The session may grant a pty on this channel.
@@ -614,6 +631,16 @@ pub fn on(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
                 "shell: the login shell, no pty"
             }
             return s
+        }
+        if kind == "subsystem" && ch.sftp_allowed && !ch.started && ch.command.len == 0 && !ch.shell {
+            let name = wire.read_string(mut r) else { return malformed }
+            if (str_from_utf8(name) else "") == "sftp" {
+                ch.subsystem = true
+                s.start = true
+                s.want_reply = want
+                s.info = "subsystem: sftp"
+                return s
+            }
         }
         if kind == "env" && !ch.started && ch.command.len == 0 && !ch.shell {
             let name = wire.read_utf8(mut r) else { return malformed }
