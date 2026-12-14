@@ -15,8 +15,8 @@ Numbers below are the draft's: request types `SSH_FXP_*`, status codes
 - `subsystem` with the name `sftp`, on burrowd's one session channel, before
   any `exec`, `shell` or other subsystem: accepted (CHANNEL_SUCCESS when a
   reply is wanted), and the window opens as for a command. §6.5's "only one
-  of these requests can succeed per channel" holds: one after a program has
-  started is `exec_twice`.
+  of these requests can succeed per channel" holds: `exec` or `shell` after
+  it is `exec_twice`, a `subsystem` after any program `subsystem_refused`.
 - Any other subsystem name: CHANNEL_FAILURE, `subsystem_refused` in the log,
   as before. The client prints `subsystem request failed on channel 0`.
 - Under a forced command (a key's `command=`), `subsystem` is refused
