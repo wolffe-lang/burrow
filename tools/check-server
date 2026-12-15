@@ -1682,6 +1682,18 @@ def end_and_reap(pids):
         time.sleep(0.05)
 
 
+def wait_pty_gone(path):
+    """Allow the server's PTY cleanup to finish after its SSH client exits."""
+    deadline = time.monotonic_ns() + 250_000_000
+    polled = False
+    while os.path.exists(path):
+        polled = True
+        if time.monotonic_ns() >= deadline:
+            return False, polled
+        os.sched_yield()
+    return True, polled
+
+
 @row
 def session_tty_gone():
     """The session ends with its program, not with the last holder of the
@@ -1689,7 +1701,9 @@ def session_tty_gone():
     terminal; a child that does not is gone (the hangup); the slave's name
     is gone either way. Each turn counts only the live `sleep` processes
     that started during it, and waits up to 3 s for the state it expects,
-    the same for both servers."""
+    the same for both servers. Both must also remove the slave's name
+    within a 250 ms cleanup poll, before the row reaps any surviving child.
+    """
     notes = []
     with tty_pair("session-tty-gone") as p:
         for script, lives in (("tty; (trap '' HUP; exec sleep 6) & sleep 0.3; echo started", True),
@@ -1712,14 +1726,15 @@ def session_tty_gone():
                     time.sleep(0.1)
                     left = turn()
                 name = re.search(rb"/dev/pts/\d+", r[1])
-                gone = name is None or not os.path.exists(name.group().decode())
+                gone, polled = wait_pty_gone(name.group().decode()) if name else (False, False)
                 end_and_reap(list(left))
-                results[who] = (pts(serverlib.norm(r, port)), took, sorted(left.values()), gone)
+                results[who] = (pts(serverlib.norm(r, port)), took, sorted(left.values()), gone, polled)
             rb, rs = results["burrowd"][0], results["sshd"][0]
             notes.append(same(p, rb, rs, script))
-            for who, (_, took, left, gone) in results.items():
+            for who, (_, took, left, gone, polled) in results.items():
                 check(took < 3, f"{who}: the session took {took:.1f} s; the program ended at once")
-                check(gone, f"{who}: the slave's name is still there after the session")
+                check(gone, f"{who}: no slave name reported or still present after the 250 ms cleanup poll")
+                notes.append(f"{who}: slave gone {'after polling' if polled else 'at first check'}")
                 if lives:
                     check(len(left) == 1 and left[0][0] == "?", f"{who}: the child holding the slave: {left}")
                 else:
