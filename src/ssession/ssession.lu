@@ -498,7 +498,12 @@ fn park(
     let _ = poll.wait(mut w, signal.child(), -1) else { return io }
 }
 
-fn wait_idle(c: transport.Conn, pr: Running, read_out: bool, write_in: bool) -> () ! refuse.Refusal {
+fn wait_idle(
+    c: transport.Conn,
+    pr: Running,
+    read_out: bool,
+    write_in: bool,
+) -> () ! refuse.Refusal {
     var w = poll.open() else { return io }
     park(mut w, c, pr, read_out, write_in) else {
         poll.close(take w) else {}
