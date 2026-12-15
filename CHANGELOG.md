@@ -1,5 +1,9 @@
 ## Unreleased
 
+- burrowd waits for the SSH connection and the command's terminal or pipes
+  together. Idle sessions no longer wake every few milliseconds, and a
+  keystroke or its echo need not wait for the other direction's timeout.
+
 - A sealed packet's bytes are copied once. A keyed packet is sealed from its
   payload and padding where they lie: the frame is no longer made and then
   copied, and the cipher's output is no longer copied into the packet; each
