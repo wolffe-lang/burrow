@@ -804,12 +804,10 @@ fn turn_once(
         transport.write(mut c, schannel.close_msg(mut ch))?
         moved = true
     }
-    if !moved && !schannel.done(ch) && !transport.buffered(c) {
-        // A full send window needs a packet from the peer, not a wake
-        // from output we cannot read. Quiet stderr is discarded regardless.
-        let read_out = flow.started && (room > 0 || quiet)
-        let write_in = pr.in_open && pending.len > 0
-        wait_idle(c, pr, read_out, write_in)?
+    if !moved {
+        if !sock_ready(c, 5)? && flow.started && (pr.running || outputs(pr).len > 0) {
+            let _ = signal.wait_fds(outputs(pr), signal.child(), 5) else { return io }
+        }
     }
     moved
 }
