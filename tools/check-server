@@ -23,7 +23,9 @@ import hashlib
 import os
 import pathlib
 import pty
+import random
 import re
+import shlex
 import select
 import shutil
 import signal as signal_mod
@@ -31,6 +33,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import oraclelib  # noqa: E402
@@ -1385,6 +1388,113 @@ def pts(r):
 
 def tty_pair(name, **kw):
     return Pair(BIN, rundir(name), sshd=TTY_SSHD, burrowd=TTY_BURROWD, **kw)
+
+
+# The pinned ssh is the unchanged client, with its own chaff disabled.
+# Force a remote pty even though the test supplies keys through a pipe.
+ECHO_KEYS = """import os
+os.write(1, f"{os.getppid()}\\n".encode())
+while True:
+    key = os.read(0, 1)
+    if not key or key == b"\\0":
+        break
+    os.write(1, key)
+"""
+
+
+def key_reply(fd, n):
+    deadline = time.monotonic() + 3
+    got = b""
+    while len(got) < n:
+        check(select.select([fd], [], [], max(0, deadline - time.monotonic()))[0], "key reply timed out")
+        piece = os.read(fd, n - len(got))
+        check(piece, "SSH stdout ended before the key reply")
+        got += piece
+    return got
+
+
+@contextmanager
+def echo_keys(p, port):
+    script = "stty raw -echo && exec python3 -I -c " + shlex.quote(ECHO_KEYS)
+    argv = p.argv(port, [script], opts=["-tt", "-e", "none", "-o", "ObscureKeystrokeTiming=no"])
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          bufsize=0, env=p.env({"SHELL": "/bin/sh"})) as ssh:
+        try:
+            src, dst = ssh.stdin.fileno(), ssh.stdout.fileno()
+            pid = b""
+            while (b := key_reply(dst, 1)) != b"\n":
+                pid += b
+                check(len(pid) <= 10 and b.isdigit(), f"bad raw PTY readiness line: {pid!r}")
+            check(pid and int(pid) > 1, f"bad raw PTY parent PID: {pid!r}")
+            yield src, dst, int(pid)
+            check(os.write(src, b"\0") == 1, "key session shutdown write was short")
+            out, err = ssh.communicate(timeout=5)
+            check(ssh.returncode == 0 and not out, f"raw PTY session did not close cleanly: {show((ssh.returncode, out, err))}")
+        finally:
+            if ssh.poll() is None:
+                ssh.kill()
+                ssh.communicate(timeout=5)
+
+
+def voluntary_switches(pid):
+    status = pathlib.Path(f"/proc/{pid}/status").read_text()
+    return int(re.search(r"^voluntary_ctxt_switches:\s+(\d+)$", status, re.M)[1])
+
+
+@row
+def session_idle_wakeups():
+    """Count the session worker's voluntary switches across a quiet second."""
+    with tty_pair("session-idle-wakeups") as p:
+        with echo_keys(p, p.burrowd.port) as (src, dst, worker):
+            parent = worker
+            while parent > 1 and parent != p.burrowd.proc.pid:
+                parent = int(stat_of(parent)[1])
+            check(parent == p.burrowd.proc.pid and worker != parent, "PTY parent is not a burrowd session worker")
+            # Drain the start exchange, then count actual blocking switches,
+            # not CPU ticks or sleeps armed by the harness.
+            time.sleep(0.1)
+            start = voluntary_switches(worker)
+            time.sleep(1)
+            switches = voluntary_switches(worker) - start
+            check(os.write(src, b"x") == 1 and key_reply(dst, 1) == b"x", "idle session did not wake for a key")
+        note = f"voluntary switches={switches} budget=4 over 1 idle second"
+        record(p, note + "\n")
+        check(0 <= switches <= 4, note)
+    return note
+
+
+def key_times(p, port):
+    rng = random.Random(115)
+    with echo_keys(p, port) as (src, dst, _):
+        samples = []
+        for i in range(65):
+            # Vary the phase relative to the old 5 ms waits. Keep only
+            # one byte in flight; compare the actual answer before timing it.
+            time.sleep(rng.uniform(0.020, 0.050))
+            key = bytes([ord("a") + i % 26])
+            start = time.monotonic_ns()
+            check(os.write(src, key) == 1 and key_reply(dst, 1) == key, "wrong raw PTY echo")
+            samples.append((time.monotonic_ns() - start) / 1_000_000)
+    return sorted(samples[1:])
+
+
+def key_percentiles(samples):
+    return tuple(samples[(len(samples) * p + 99) // 100 - 1] for p in (50, 95, 99))
+
+
+@row
+def session_keystroke_latency():
+    """Loopback raw PTY RTT, excluding login and terminal setup."""
+    with tty_pair("session-keystroke-latency") as p:
+        ref = key_times(p, p.sshd.port)
+        got = key_times(p, p.burrowd.port)
+        baseline = key_percentiles(ref)
+        actual = key_percentiles(got)
+        note = "raw PTY RTT ms p50/p95/p99: burrowd=%.3f/%.3f/%.3f sshd=%.3f/%.3f/%.3f" % (actual + baseline)
+        record(p, f"{note}\nburrowd samples={got}\nsshd samples={ref}\n")
+        check(baseline[0] < 2.5, f"timing control exceeded 2.5 ms: {note}")
+        check(actual[0] < 2.5, f"median exceeds 2.5 ms: {note}")
+    return note
 
 
 def set_winsize(fd, rows, cols):
