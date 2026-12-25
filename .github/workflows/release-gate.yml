@@ -288,6 +288,7 @@ jobs:
         run: python3 -I ci/tiers.py verdict
   complete:
     needs: [verify, tier]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.tier.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
