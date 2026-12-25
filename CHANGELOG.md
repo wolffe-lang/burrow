@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Release archives carry `THIRD-PARTY-NOTICES`: the licences of the code every program built with wolf contains.
+
 - burrowd waits for the SSH connection and the command's terminal or pipes
   together. Idle sessions no longer wake every few milliseconds, and a
   keystroke or its echo need not wait for the other direction's timeout.
