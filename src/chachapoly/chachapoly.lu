@@ -77,16 +77,21 @@ fn xor8(a: int, b: int) -> int {
     ((a as wrapping[u64] ^ b as wrapping[u64]) & 0xff) as int
 }
 
-// Shifts `buf[0..count]` right by 68 bytes in place, back to front.
-// Kept as a plain single-byte loop so the backend lowers it to memmove.
-fn shift_right_68(mut buf: List[byte], count: int) {
-    if count <= 0 || count + 68 > buf.len {
-        return
+// Shifts `buf[0..buf.len - 68]` right by 68 bytes in place, back to front.
+// Four descending stores per iteration let the backend eliminate inner
+// bounds checks and merge each 4-byte copy into a single 32-bit move.
+fn shift_right_68(mut buf: List[byte]) {
+    var d = buf.len
+    while d >= 72 {
+        d -= 4
+        buf[d + 3] = buf[d - 65]
+        buf[d + 2] = buf[d - 66]
+        buf[d + 1] = buf[d - 67]
+        buf[d] = buf[d - 68]
     }
-    var i = count
-    while i > 0 {
-        i -= 1
-        buf[i + 68] = buf[i]
+    while d > 68 {
+        d -= 1
+        buf[d] = buf[d - 68]
     }
 }
 
@@ -135,13 +140,18 @@ pub fn seal_payload(k: Keys, seq: int, payload: List[byte], padding: List[byte])
     let mid_len = payload.len - 63 >> 6 << 6
     var out = chacha20.stream_xor(k.main, 2, n, payload[63..63 + mid_len])
     (mut out).reserve(4 + body + tag_len())
-    let extra = 4 + body - mid_len
     var e = 0
-    while e < extra {
+    while e < 68 {
         (mut out).push(0 as byte)
         e += 1
     }
-    shift_right_68(mut out, mid_len)
+    shift_right_68(mut out)
+    let tail_extra = 4 + body - mid_len - 68
+    e = 0
+    while e < tail_extra {
+        (mut out).push(0 as byte)
+        e += 1
+    }
     out[0] = enc_len[0]
     out[1] = enc_len[1]
     out[2] = enc_len[2]
@@ -237,13 +247,18 @@ pub fn seal_parts(
     let mid_len = data.len - head_take >> 6 << 6
     var out = chacha20.stream_xor(k.main, 2, n, data[head_take..head_take + mid_len])
     (mut out).reserve(4 + body + tag_len())
-    let extra = 4 + body - mid_len
     var e = 0
-    while e < extra {
+    while e < 68 {
         (mut out).push(0 as byte)
         e += 1
     }
-    shift_right_68(mut out, mid_len)
+    shift_right_68(mut out)
+    let tail_extra = 4 + body - mid_len - 68
+    e = 0
+    while e < tail_extra {
+        (mut out).push(0 as byte)
+        e += 1
+    }
     out[0] = enc_len[0]
     out[1] = enc_len[1]
     out[2] = enc_len[2]
