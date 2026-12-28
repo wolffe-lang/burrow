@@ -62,7 +62,6 @@
 
 use std.env
 use std.fs
-use std.list
 use std.net
 use std.poll
 use std.process
@@ -623,7 +622,6 @@ struct Flow {
     started: bool,
     close_in: bool,
     pending_head: int,
-    pending_off: int,
     pending_bytes: int,
 }
 
@@ -669,28 +667,63 @@ fn after_input_write(
     }
 }
 
-// Compacts the chunk queue header once at least 64 consumed slots pile up
-// and outnumber live chunks, keeping queue shifts amortized O(1).
-fn compact_pending(mut pending: List[List[byte]], mut flow: Flow) {
-    if flow.pending_head >= pending.len {
-        if pending.len > 0 {
-            (mut pending).reset()
-        }
-        flow.pending_head = 0
-        flow.pending_off = 0
-        flow.pending_bytes = 0
+// Copies `n` bytes from `src[src_off..src_off + n]` into
+// `dst[dst_off..dst_off + n]`, four bytes per iteration when possible.
+fn copy_bytes(mut dst: List[byte], dst_off: int, src: List[byte], src_off: int, n: int) {
+    if n <= 0 || dst_off < 0 || src_off < 0 || dst_off + n > dst.len || src_off + n > src.len {
         return
     }
-    let live = pending.len - flow.pending_head
-    if flow.pending_head >= 64 && flow.pending_head >= live {
-        var i = 0
-        while i < live {
-            pending[i] = copy pending[flow.pending_head + i]
-            i += 1
-        }
-        list.truncate(mut pending, live)
-        flow.pending_head = 0
+    var i = 0
+    while i + 4 <= n {
+        dst[dst_off + i] = src[src_off + i]
+        dst[dst_off + i + 1] = src[src_off + i + 1]
+        dst[dst_off + i + 2] = src[src_off + i + 2]
+        dst[dst_off + i + 3] = src[src_off + i + 3]
+        i += 4
     }
+    while i < n {
+        dst[dst_off + i] = src[src_off + i]
+        i += 1
+    }
+}
+
+// Appends `src[src_off..src.len]` into the reused `pending` ring buffer
+// without allocating per chunk in the outer session region.
+fn ring_push(mut pending: List[byte], mut flow: Flow, src: List[byte], src_off: int) {
+    let n = src.len - src_off
+    if n <= 0 {
+        return
+    }
+    let need = flow.pending_bytes + n
+    if pending.len < need {
+        let old_cap = pending.len
+        var cap = if old_cap == 0 then 65536 else old_cap
+        while cap < need {
+            cap *= 2
+        }
+        (mut pending).reserve(cap)
+        while pending.len < cap {
+            (mut pending).push(0 as byte)
+        }
+        if flow.pending_bytes > 0 && flow.pending_head + flow.pending_bytes > old_cap {
+            let wrap_len = flow.pending_head + flow.pending_bytes - old_cap
+            var k = 0
+            while k < wrap_len {
+                pending[old_cap + k] = pending[k]
+                k += 1
+            }
+        }
+    }
+    let cap = pending.len
+    let tail = (flow.pending_head + flow.pending_bytes) % cap
+    let first = cap - tail
+    if n <= first {
+        copy_bytes(mut pending, tail, src, src_off, n)
+    } else {
+        copy_bytes(mut pending, tail, src, src_off, first)
+        copy_bytes(mut pending, 0, src, src_off + first, n - first)
+    }
+    flow.pending_bytes += n
 }
 
 // A message for the session (`transport.step` gave one): the
@@ -699,7 +732,7 @@ fn on_message(
     mut c: transport.Conn,
     mut ch: schannel.Chan,
     mut pr: Running,
-    mut pending: List[List[byte]],
+    mut pending: List[byte],
     mut flow: Flow,
     plan: Plan,
     nologin: str,
@@ -790,23 +823,11 @@ fn on_message(
     }
     if s.input.len > 0 {
         if flow.pending_bytes == 0 {
-            if pending.len > 0 {
-                (mut pending).reset()
-                flow.pending_head = 0
-                flow.pending_off = 0
-            }
             if pr.in_open {
                 let n = write_stdin(mut pr, s.input, s.input.len)
                 after_input_write(mut c, mut ch, pr, n)?
                 if pr.in_open && n < s.input.len {
-                    if n == 0 {
-                        (mut pending).push(copy s.input)
-                        flow.pending_bytes = s.input.len
-                    } else {
-                        let rest = s.input[n..s.input.len]
-                        (mut pending).push(copy rest)
-                        flow.pending_bytes = rest.len
-                    }
+                    ring_push(mut pending, mut flow, s.input, n)
                 }
             } else {
                 schannel.consumed(mut ch, s.input.len)
@@ -816,8 +837,7 @@ fn on_message(
                 }
             }
         } else {
-            (mut pending).push(copy s.input)
-            flow.pending_bytes += s.input.len
+            ring_push(mut pending, mut flow, s.input, 0)
         }
     }
     if s.close_input {
@@ -832,7 +852,7 @@ fn turn_once(
     mut c: transport.Conn,
     mut ch: schannel.Chan,
     mut pr: Running,
-    mut pending: List[List[byte]],
+    mut pending: List[byte],
     mut flow: Flow,
     mut waiter: poll.Waiter,
     mut wt: Watch,
@@ -882,6 +902,45 @@ fn turn_once(
     } else {
         wt.in_reg && watch_has(ev.ready, wt.in_key, poll.WRITE | poll.HANGUP | poll.ERROR)
     }
+    // The command's input: drain queued bytes first when its pipe is
+    // writable so a newly arrived packet can write directly without copying.
+    if pr.in_open && flow.pending_bytes > 0 && in_w {
+        var wrote = 0
+        while pr.in_open && flow.pending_bytes > 0 && wrote < 65536 {
+            let cap = pending.len
+            var avail = cap - flow.pending_head
+            if flow.pending_bytes < avail {
+                avail = flow.pending_bytes
+            }
+            if avail > 65536 {
+                avail = 65536
+            }
+            let n = write_stdin(
+                mut pr,
+                pending[flow.pending_head..flow.pending_head + avail],
+                flow.pending_bytes,
+            )
+            if !pr.in_open {
+                unwatch_in(mut waiter, mut wt, pr)
+                after_input_write(mut c, mut ch, pr, n)?
+                flow.pending_head = 0
+                flow.pending_bytes = 0
+                moved = true
+                break
+            }
+            if n == 0 {
+                break
+            }
+            after_input_write(mut c, mut ch, pr, n)?
+            wrote += n
+            flow.pending_head = (flow.pending_head + n) % cap
+            flow.pending_bytes -= n
+            if flow.pending_bytes == 0 {
+                flow.pending_head = 0
+            }
+            moved = true
+        }
+    }
     if sock_r {
         // At most one packet a turn: a transport message (a PING,
         // an IGNORE, a re-exchange) is handled by `step`, which gives back
@@ -895,55 +954,13 @@ fn turn_once(
         }
         moved = true
     }
-    // The command's input: as much as its pipe takes now.
-    if pr.in_open && flow.pending_bytes > 0 && in_w {
-        var wrote = 0
-        while pr.in_open && flow.pending_bytes > 0 && wrote < 65536 {
-            let chunk_len = pending[flow.pending_head].len
-            let n = if flow.pending_off == 0 {
-                write_stdin(mut pr, pending[flow.pending_head], flow.pending_bytes)
-            } else {
-                write_stdin(
-                    mut pr,
-                    pending[flow.pending_head][flow.pending_off..chunk_len],
-                    flow.pending_bytes,
-                )
-            }
-            if !pr.in_open {
-                unwatch_in(mut waiter, mut wt, pr)
-                after_input_write(mut c, mut ch, pr, n)?
-                (mut pending).reset()
-                flow.pending_head = 0
-                flow.pending_off = 0
-                flow.pending_bytes = 0
-                moved = true
-                break
-            }
-            if n == 0 {
-                break
-            }
-            after_input_write(mut c, mut ch, pr, n)?
-            wrote += n
-            flow.pending_off += n
-            flow.pending_bytes -= n
-            moved = true
-            if flow.pending_off >= chunk_len {
-                let empty = List[byte]()
-                pending[flow.pending_head] = copy empty
-                flow.pending_head += 1
-                flow.pending_off = 0
-                compact_pending(mut pending, mut flow)
-            }
-        }
-    } else if !pr.in_open && flow.pending_bytes > 0 {
+    if !pr.in_open && flow.pending_bytes > 0 {
         // The command closed its input but lives on: what arrives is dropped
         // and given back like what it reads, so an honest client never stalls
         // at an empty window it has no other word to stop for (RFC 4254 §5.2,
         // §5.3). Nothing is kept, so the window stays the bound.
         schannel.consumed(mut ch, flow.pending_bytes)
-        (mut pending).reset()
         flow.pending_head = 0
-        flow.pending_off = 0
         flow.pending_bytes = 0
         let adj = schannel.adjust_msg(mut ch)
         if adj.len > 0 {
@@ -1053,14 +1070,8 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
         schannel.allow_sftp(mut ch)
     }
     var pr = none_running()
-    var pending = List[List[byte]]()
-    var flow = Flow {
-        started: false,
-        close_in: false,
-        pending_head: 0,
-        pending_off: 0,
-        pending_bytes: 0,
-    }
+    var pending = List[byte]()
+    var flow = Flow { started: false, close_in: false, pending_head: 0, pending_bytes: 0 }
     var nologin = ""
     if fs.exists("/etc/nologin") {
         nologin = fs.read_text("/etc/nologin") else "/etc/nologin exists\n"
