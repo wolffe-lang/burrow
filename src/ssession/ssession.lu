@@ -543,6 +543,66 @@ fn status_text(v: int) -> str {
 struct Flow {
     started: bool,
     close_in: bool,
+    pending_off: int,
+}
+
+// Writes `buf` to the command's stdin pipe; returns 0 on EAGAIN/busy, or
+// marks stdin closed and returns `drop_on_err` on a broken pipe.
+fn write_stdin(mut pr: Running, buf: List[byte], drop_on_err: int) -> int {
+    fs.write_some(mut pr.stdin, buf) else |e| match e {
+        busy => 0,
+        _ => {
+            pr.in_open = false
+            drop_on_err
+        },
+    }
+}
+
+// Handles EOW and window accounting after writing `n` bytes to the
+// command's stdin (or dropping them when stdin closed).
+fn after_input_write(
+    mut c: transport.Conn,
+    mut ch: schannel.Chan,
+    pr: Running,
+    n: int,
+) -> () ! refuse.Refusal {
+    // PROTOCOL §2.1: the channel's local output (the command's input)
+    // is closed, so a client that understands it is told once with
+    // eow@openssh.com; any other client goes on by the window. Never on
+    // a pty: its write fails only when the terminal is gone.
+    if !pr.in_open &&
+        !pr.pty &&
+        !ch.sent_eow &&
+        !ch.got_eof &&
+        !ch.got_close &&
+        !ch.sent_close &&
+        schannel.tells_eow(transport.peer_software(c)) {
+        transport.write(mut c, schannel.eow_msg(mut ch))?
+    }
+    if n > 0 {
+        schannel.consumed(mut ch, n)
+        let adj = schannel.adjust_msg(mut ch)
+        if adj.len > 0 {
+            transport.write(mut c, adj)?
+        }
+    }
+}
+
+// Compacts `pending` only when the consumed prefix is at least 64 KiB
+// and at least half the buffer, keeping shifts amortized O(1).
+fn maybe_compact_pending(mut pending: List[byte], mut flow: Flow) {
+    if flow.pending_off == pending.len {
+        if pending.len > 0 {
+            (mut pending).reset()
+        }
+        flow.pending_off = 0
+        return
+    }
+    let rem = pending.len - flow.pending_off
+    if flow.pending_off >= 65536 && flow.pending_off >= rem {
+        pipe.drop_front(mut pending, flow.pending_off)
+        flow.pending_off = 0
+    }
 }
 
 // A message for the session (`transport.step` gave one): the
@@ -640,8 +700,35 @@ fn on_message(
             }
         }
     }
-    for b in s.input {
-        (mut pending).push(b)
+    if s.input.len > 0 {
+        if pending.len == flow.pending_off {
+            if pending.len > 0 {
+                (mut pending).reset()
+                flow.pending_off = 0
+            }
+            if pr.in_open {
+                let n = write_stdin(mut pr, s.input, s.input.len)
+                after_input_write(mut c, mut ch, pr, n)?
+                if n < s.input.len {
+                    var i = n
+                    while i < s.input.len {
+                        (mut pending).push(s.input[i])
+                        i += 1
+                    }
+                }
+            } else {
+                schannel.consumed(mut ch, s.input.len)
+                let adj = schannel.adjust_msg(mut ch)
+                if adj.len > 0 {
+                    transport.write(mut c, adj)?
+                }
+            }
+        } else {
+            maybe_compact_pending(mut pending, mut flow)
+            for b in s.input {
+                (mut pending).push(b)
+            }
+        }
     }
     if s.close_input {
         flow.close_in = true
@@ -672,44 +759,28 @@ fn turn_once(
         moved = true
     }
     // The command's input: as much as its pipe takes now.
-    if pr.in_open && pending.len > 0 {
-        let n = fs.write_some(mut pr.stdin, pending) else |e| match e {
-            busy => 0,
-            _ => {
-                // The command closed its input: what it would have read is dropped.
-                pr.in_open = false
-                pending.len
-            },
+    let queued = pending.len - flow.pending_off
+    if pr.in_open && queued > 0 {
+        let take_n = if queued > 65536 then 65536 else queued
+        let n = if flow.pending_off == 0 && take_n == pending.len {
+            write_stdin(mut pr, pending, queued)
+        } else {
+            write_stdin(mut pr, pending[flow.pending_off..flow.pending_off + take_n], queued)
         }
-        // PROTOCOL §2.1: the channel's local output (the command's input)
-        // is closed, so a client that understands it is told once with
-        // eow@openssh.com; any other client goes on by the window. Never on
-        // a pty: its write fails only when the terminal is gone.
-        if !pr.in_open &&
-            !pr.pty &&
-            !ch.sent_eow &&
-            !ch.got_eof &&
-            !ch.got_close &&
-            !ch.sent_close &&
-            schannel.tells_eow(transport.peer_software(c)) {
-            transport.write(mut c, schannel.eow_msg(mut ch))?
-        }
+        after_input_write(mut c, mut ch, pr, n)?
         if n > 0 {
-            pipe.drop_front(mut pending, n)
-            schannel.consumed(mut ch, n)
-            let adj = schannel.adjust_msg(mut ch)
-            if adj.len > 0 {
-                transport.write(mut c, adj)?
-            }
+            flow.pending_off += n
+            maybe_compact_pending(mut pending, mut flow)
             moved = true
         }
-    } else if !pr.in_open && pending.len > 0 {
+    } else if !pr.in_open && queued > 0 {
         // The command closed its input but lives on: what arrives is dropped
         // and given back like what it reads, so an honest client never stalls
         // at an empty window it has no other word to stop for (RFC 4254 §5.2,
         // §5.3). Nothing is kept, so the window stays the bound.
-        schannel.consumed(mut ch, pending.len)
+        schannel.consumed(mut ch, queued)
         (mut pending).reset()
+        flow.pending_off = 0
         let adj = schannel.adjust_msg(mut ch)
         if adj.len > 0 {
             transport.write(mut c, adj)?
@@ -717,7 +788,7 @@ fn turn_once(
         moved = true
     }
     // A pty cannot be half-closed: the client's EOF leaves it open.
-    if pr.in_open && flow.close_in && pending.len == 0 && !pr.pty {
+    if pr.in_open && flow.close_in && pending.len == flow.pending_off && !pr.pty {
         var w = copy pr.stdin
         fs.close(take w) else {}
         pr.in_open = false
@@ -808,7 +879,7 @@ fn turn_once(
         // A full send window needs a packet from the peer, not a wake
         // from output we cannot read. Quiet stderr is discarded regardless.
         let read_out = flow.started && (room > 0 || quiet)
-        let write_in = pr.in_open && pending.len > 0
+        let write_in = pr.in_open && pending.len > flow.pending_off
         wait_idle(c, pr, read_out, write_in)?
     }
     moved
@@ -839,7 +910,7 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
     }
     var pr = none_running()
     var pending = List[byte]()
-    var flow = Flow { started: false, close_in: false }
+    var flow = Flow { started: false, close_in: false, pending_off: 0 }
     var nologin = ""
     if fs.exists("/etc/nologin") {
         nologin = fs.read_text("/etc/nologin") else "/etc/nologin exists\n"
