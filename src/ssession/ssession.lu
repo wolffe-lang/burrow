@@ -856,7 +856,12 @@ fn turn_once(
         pr.running && wt.chld_seen ||
         pr.pty && pr.pty_open && !pr.running && !pr.out_eof && room0 > 0 ||
         flow.started && pr.out_eof && pr.err_eof && !pr.running && !ch.got_close && !ch.sent_close
-    let ev = poll.wait(mut waiter, signal.child(), if need_now then 0 else -1) else { return io }
+    let ev0 = poll.wait(mut waiter, 0, 0) else { return io }
+    let ev = if need_now || ev0.ready.len > 0 {
+        ev0
+    } else {
+        poll.wait(mut waiter, signal.child(), -1) else { return io }
+    }
     if ev.meaning == signal.child() {
         wt.chld_seen = true
     }
