@@ -982,7 +982,8 @@ fn turn_once(
                 close_stderr(mut waiter, mut wt, mut pr)
             }
         } else if !quiet {
-            transport.write(mut c, schannel.data_msg(mut ch, if is_out then 0 else 1, got))?
+            let stream = if is_out then 0 else 1
+            transport.write_parts(mut c, schannel.data_head(mut ch, stream, got.len), got)?
         }
         moved = true
         out_moved = true

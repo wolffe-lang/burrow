@@ -506,10 +506,10 @@ fn read_and_send_stdin(
     } else if flow.escapes {
         let out = unescape(plan.escape, mut flow, got)
         if out.len > 0 {
-            transport.write(mut c, channel.data_msg(mut ch, out))?
+            transport.write_parts(mut c, channel.data_head(mut ch, out.len), out)?
         }
     } else {
-        transport.write(mut c, channel.data_msg(mut ch, got))?
+        transport.write_parts(mut c, channel.data_head(mut ch, got.len), got)?
     }
 }
 

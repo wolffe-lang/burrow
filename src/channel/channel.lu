@@ -228,6 +228,19 @@ pub fn room(ch: Chan) -> int {
     if n < 0 then 0 else n
 }
 
+/// The 9-byte `CHANNEL_DATA` header for `n` bytes of data, which `room`
+/// allowed, for sealing alongside the data buffer directly.
+pub fn data_head(mut ch: Chan, n: int) -> List[byte] {
+    assert(n <= room(ch), "channel: data beyond the server's window")
+    ch.rwin -= n
+    var p = List[byte]()
+    (mut p).reserve(9)
+    wire.put_u8(mut p, refuse.msg_channel_data())
+    wire.put_u32(mut p, ch.peer)
+    wire.put_u32(mut p, n)
+    p
+}
+
 /// A `CHANNEL_DATA` message carrying `data`, which `room` allowed.
 pub fn data_msg(mut ch: Chan, data: List[byte]) -> List[byte] {
     assert(data.len <= room(ch), "channel: data beyond the server's window")

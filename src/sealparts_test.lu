@@ -1,0 +1,200 @@
+//! member: false
+
+// Sealing a CHANNEL_DATA message split across its 9-byte or 13-byte header
+// and its data buffer produces the exact wire bytes of packet.seal over
+// data_msg, and skips building the concatenated data_msg list.
+use std.mem.budget
+use std.x.crypto.chacha20
+use chachapoly
+use channel
+use packet
+use schannel
+use wire
+
+fn bytes(n: int) -> List[byte] {
+    var d = List[byte]()
+    (mut d).reserve(n)
+    while d.len < n {
+        (mut d).push((d.len * 11 % 251) as byte)
+    }
+    d
+}
+
+fn material() -> List[byte] {
+    var m = List[byte]()
+    while m.len < 64 {
+        (mut m).push((m.len * 3 + 1) as byte)
+    }
+    m
+}
+
+fn keyed() -> packet.Direction {
+    var d = packet.plain()
+    packet.take_keys(mut d, material(), true)
+    d
+}
+
+fn padding(plen: int) -> List[byte] {
+    var pad = List[byte]()
+    while pad.len < packet.pad_len(plen, true) {
+        (mut pad).push((pad.len * 7 % 251) as byte)
+    }
+    pad
+}
+
+fn once(n: int) -> int {
+    let r = region()
+    in r {
+        var l = List[byte]()
+        (mut l).reserve(n)
+        while l.len < n {
+            (mut l).push(7 as byte)
+        }
+    }
+    budget.charged(r)
+}
+
+fn grow_once(from: int, to: int) -> int {
+    let r = region()
+    in r {
+        var l = List[byte]()
+        (mut l).reserve(from)
+        while l.len < from {
+            (mut l).push(7 as byte)
+        }
+        (mut l).reserve(to)
+        while l.len < to {
+            (mut l).push(7 as byte)
+        }
+    }
+    budget.charged(r) - once(from)
+}
+
+fn parts_keystream(
+    k: chachapoly.Keys,
+    seq: int,
+    prefix_len: int,
+    data_len: int,
+    body: int,
+    whole: List[byte],
+) -> int {
+    let r = region()
+    in r {
+        let n = chachapoly.nonce(seq)
+        var head = List[byte]()
+        wire.put_u32(mut head, body)
+        let a = chacha20.stream_xor(k.header, 0, n, head)
+        let first = chacha20.block(k.main, 1, n)
+        let head_take = 63 - prefix_len
+        let mid_len = data_len - head_take >> 6 << 6
+        let mid = chacha20.stream_xor(k.main, 2, n, whole[0..mid_len])
+        var pos = 64 + mid_len
+        var tail = chacha20.block(k.main, 1 + (pos >> 6), n)
+        while pos < body {
+            pos += 1
+            if pos & 63 == 0 && pos < body {
+                tail = chacha20.block(k.main, 1 + (pos >> 6), n)
+            }
+        }
+        let otk = chacha20.block(k.main, 0, n)
+        let tag = chacha20.poly1305(otk[0..32], whole)
+        assert(
+            a.len == 4 && first.len == 64 && mid.len == mid_len && tail.len == 64 && tag.len == 16,
+        )
+    }
+    budget.charged(r)
+}
+
+fn check_size(sz: int) {
+    let d = bytes(sz)
+    var c1 = channel.new()
+    c1.peer = 0
+    c1.rwin = 2097152
+    c1.rmax = 32768
+    var c2 = channel.new()
+    c2.peer = 0
+    c2.rwin = 2097152
+    c2.rmax = 32768
+    let msg = channel.data_msg(mut c1, d)
+    let hdr = channel.data_head(mut c2, d.len)
+    assert(c1.rwin == c2.rwin && hdr.len == 9)
+    let pad = padding(msg.len)
+    var d1 = keyed()
+    var d2 = keyed()
+    let want = packet.seal(mut d1, msg, pad) else List[byte]()
+    let got = packet.seal_parts(mut d2, hdr, d, pad) else List[byte]()
+    assert(got.len == want.len && wire.ct_eq(got, want), "sealparts: client mismatch at {sz}")
+
+    var s1 = schannel.new()
+    s1.peer = 0
+    s1.rwin = 2097152
+    s1.rmax = 32768
+    var s2 = schannel.new()
+    s2.peer = 0
+    s2.rwin = 2097152
+    s2.rmax = 32768
+    let smsg = schannel.data_msg(mut s1, 1, d)
+    let shdr = schannel.data_head(mut s2, 1, d.len)
+    assert(s1.rwin == s2.rwin && shdr.len == 13)
+    let spad = padding(smsg.len)
+    var d3 = keyed()
+    var d4 = keyed()
+    let swant = packet.seal(mut d3, smsg, spad) else List[byte]()
+    let sgot = packet.seal_parts(mut d4, shdr, d, spad) else List[byte]()
+    assert(sgot.len == swant.len && wire.ct_eq(sgot, swant), "sealparts: server mismatch at {sz}")
+}
+
+fn main() {
+    var sizes = List[int]()
+    (mut sizes).push(0)
+    (mut sizes).push(1)
+    (mut sizes).push(53)
+    (mut sizes).push(54)
+    (mut sizes).push(55)
+    (mut sizes).push(117)
+    (mut sizes).push(118)
+    (mut sizes).push(119)
+    (mut sizes).push(127)
+    (mut sizes).push(181)
+    (mut sizes).push(182)
+    (mut sizes).push(183)
+    (mut sizes).push(256)
+    (mut sizes).push(4096)
+    for sz in sizes {
+        check_size(sz)
+    }
+    let size = 4096
+    let d = bytes(size)
+    var ch = channel.new()
+    ch.peer = 0
+    ch.rwin = 2097152
+    ch.rmax = 32768
+    let pad = padding(9 + size)
+    let body = 1 + 9 + size + pad.len
+    let mid_len = size - (63 - 9) >> 6 << 6
+    let k = chachapoly.keys(material())
+    var whole = List[byte]()
+    while whole.len < 4 + body {
+        (mut whole).push(0 as byte)
+    }
+    var dir = keyed()
+    let seq = dir.seq
+    let r = region()
+    var n = 0
+    in r {
+        let hdr = channel.data_head(mut ch, d.len)
+        let s = packet.seal_parts(mut dir, hdr, d, pad) else List[byte]()
+        n = s.len
+    }
+    let chg = budget.charged(r)
+    let parts = parts_keystream(k, seq, 9, size, body, whole)
+    let grow = grow_once(mid_len, n)
+    let hdr_one = once(9)
+    print(
+        "sealparts: {n} bytes, charged {chg}, less keystream {chg - parts}, expected {grow + hdr_one}",
+    )
+    assert(
+        chg - parts == grow + hdr_one,
+        "sealparts: bulk CHANNEL_DATA copied into an intermediate message list",
+    )
+}

@@ -380,6 +380,12 @@ fn send_packet(mut c: Conn, payload: List[byte]) -> () ! refuse.Refusal {
     send_raw(mut c, out)?
 }
 
+fn send_parts(mut c: Conn, prefix: List[byte], data: List[byte]) -> () ! refuse.Refusal {
+    let pad = entropy.draw(mut c.pool, packet.pad_len(prefix.len + data.len, c.tx.keyed))?
+    let out = packet.seal_parts(mut c.tx, prefix, data, pad)?
+    send_raw(mut c, out)?
+}
+
 // The next packet already in the input buffer, or the empty list.
 fn buffered_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
     note(mut c, "a packet from the server, sequence number {c.rx.seq}")
@@ -854,26 +860,26 @@ fn rekey_if_due(mut c: Conn) -> () ! refuse.Refusal {
     }
 }
 
-// Handles one packet. Returns the empty list for a transport message it
-// handled, else the message for the layer above.
-fn on_packet(mut c: Conn, p: List[byte]) -> List[byte] ! refuse.Refusal {
+// Handles one transport message if `p` is one (returning true), else
+// leaves it for the layer above (returning false) without copying `p`.
+fn handle_transport(mut c: Conn, p: List[byte]) -> bool ! refuse.Refusal {
     let t = kind(p)
     if t == refuse.msg_disconnect() {
         note_disconnect(mut c, p)
         return disconnected
     }
     if t == refuse.msg_ignore() || t == refuse.msg_unimplemented() {
-        return List[byte]()
+        return true
     }
     if t == refuse.msg_debug() {
         on_debug(c, p)
-        return List[byte]()
+        return true
     }
     if t == refuse.msg_ext_info() {
         if !c.server {
             on_ext_info(mut c, p)?
         }
-        return List[byte]()
+        return true
     }
     if t == refuse.msg_kexinit() {
         if c.server && !c.authed {
@@ -885,7 +891,7 @@ fn on_packet(mut c: Conn, p: List[byte]) -> List[byte] ! refuse.Refusal {
             wire.put_u32(mut u, (c.rx.seq + 4294967295) % 4294967296)
             send_packet(mut c, u)?
             say(c, 1, "a key re-exchange before authentication: answered UNIMPLEMENTED")
-            return List[byte]()
+            return true
         }
         c.by_server += 1
         say(c, 1, "the peer started a key re-exchange")
@@ -894,11 +900,11 @@ fn on_packet(mut c: Conn, p: List[byte]) -> List[byte] ! refuse.Refusal {
         } else {
             exchange(mut c, p)?
         }
-        return List[byte]()
+        return true
     }
     if t == refuse.msg_ping() {
         pong(mut c, p)?
-        return List[byte]()
+        return true
     }
     if t == refuse.msg_newkeys() ||
         t >= 30 && t <= 49 ||
@@ -906,7 +912,7 @@ fn on_packet(mut c: Conn, p: List[byte]) -> List[byte] ! refuse.Refusal {
         note(mut c, "message {t} outside a key exchange")
         return message_unexpected
     }
-    copy p
+    false
 }
 
 fn pop_pending(mut c: Conn) -> List[byte] {
@@ -933,9 +939,8 @@ pub fn next(mut c: Conn) -> List[byte] ! refuse.Refusal {
             return pop_pending(mut c)
         }
         let p = read_packet(mut c)?
-        let q = on_packet(mut c, p)?
-        if q.len > 0 {
-            return q
+        if !handle_transport(mut c, p)? {
+            return p
         }
     }
 }
@@ -953,8 +958,10 @@ pub fn step(mut c: Conn) -> List[byte] ! refuse.Refusal {
         return pop_pending(mut c)
     }
     let p = read_packet(mut c)?
-    let q = on_packet(mut c, p)?
-    q
+    if handle_transport(mut c, p)? {
+        return List[byte]()
+    }
+    p
 }
 
 /// The next message for the layer above if one is already whole in the
@@ -968,9 +975,8 @@ pub fn try_next(mut c: Conn) -> List[byte] ! refuse.Refusal {
         if p.len == 0 {
             return p
         }
-        let q = on_packet(mut c, p)?
-        if q.len > 0 {
-            return q
+        if !handle_transport(mut c, p)? {
+            return p
         }
     }
 }
@@ -991,9 +997,8 @@ fn readable(c: Conn) -> bool ! refuse.Refusal {
 pub fn send(mut c: Conn, payload: List[byte]) -> () ! refuse.Refusal {
     while readable(c)? {
         let p = read_packet(mut c)?
-        let q = on_packet(mut c, p)?
-        if q.len > 0 {
-            (mut c.pending).push(copy q)
+        if !handle_transport(mut c, p)? {
+            (mut c.pending).push(copy p)
         }
     }
     rekey_if_due(mut c)?
@@ -1005,6 +1010,13 @@ pub fn send(mut c: Conn, payload: List[byte]) -> () ! refuse.Refusal {
 pub fn write(mut c: Conn, payload: List[byte]) -> () ! refuse.Refusal {
     rekey_if_due(mut c)?
     send_packet(mut c, payload)?
+}
+
+/// Sends one message split across `prefix` and `data` without
+/// concatenating them first, starting a re-exchange if one is due.
+pub fn write_parts(mut c: Conn, prefix: List[byte], data: List[byte]) -> () ! refuse.Refusal {
+    rekey_if_due(mut c)?
+    send_parts(mut c, prefix, data)?
 }
 
 /// Requests a service (RFC 4253 §10) and waits for its acceptance.

@@ -147,6 +147,36 @@ pub fn seal(
     out
 }
 
+/// The bytes on the wire for a payload split across `prefix` and `data`,
+/// sealed without concatenating the two parts first, and the direction
+/// advanced past it.
+pub fn seal_parts(
+    mut d: Direction,
+    prefix: List[byte],
+    data: List[byte],
+    padding: List[byte],
+) -> List[byte] ! refuse.Refusal {
+    if d.wrapped {
+        return sequence_wrapped
+    }
+    let plen = prefix.len + data.len
+    assert(padding.len == pad_len(plen, d.keyed), "packet: the padding is pad_len bytes")
+    if !d.keyed {
+        var f = List[byte]()
+        (mut f).reserve(5 + plen + padding.len)
+        wire.put_u32(mut f, 1 + plen + padding.len)
+        (mut f).push(padding.len as byte)
+        wire.put_raw(mut f, prefix)
+        wire.put_raw(mut f, data)
+        wire.put_raw(mut f, padding)
+        advance(mut d, f.len)
+        return f
+    }
+    let out = chachapoly.seal_parts(d.keys, d.seq, prefix, data, padding)
+    advance(mut d, out.len)
+    out
+}
+
 fn check_length(len: int, sealed: bool) -> () ! refuse.Refusal {
     if len < (if sealed then 8 else 12) {
         return packet_too_short

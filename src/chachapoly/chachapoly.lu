@@ -178,6 +178,113 @@ pub fn seal_payload(k: Keys, seq: int, payload: List[byte], padding: List[byte])
     out
 }
 
+/// `seal_payload(k, seq, concat(prefix, data), padding)`, the payload
+/// never concatenated: `prefix` (such as a 9-byte CHANNEL_DATA header)
+/// and `data` are encrypted straight into one output buffer.
+pub fn seal_parts(
+    k: Keys,
+    seq: int,
+    prefix: List[byte],
+    data: List[byte],
+    padding: List[byte],
+) -> List[byte] {
+    let n = nonce(seq)
+    let body = 1 + prefix.len + data.len + padding.len
+    var head = List[byte]()
+    wire.put_u32(mut head, body)
+    let enc_len = chacha20.stream_xor(k.header, 0, n, head)
+    let ks1 = chacha20.block(k.main, 1, n)
+    let head_take = 63 - prefix.len
+    if prefix.len > 63 || data.len < head_take + 64 {
+        var out = List[byte]()
+        (mut out).reserve(4 + body + tag_len())
+        wire.put_raw(mut out, enc_len)
+        var ks = ks1
+        (mut out).push(xor8(padding.len, ks[0] as int) as byte)
+        var pos = 1
+        var i = 0
+        while i < prefix.len {
+            if pos & 63 == 0 {
+                ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+            }
+            (mut out).push(xor8(prefix[i] as int, ks[pos & 63] as int) as byte)
+            pos += 1
+            i += 1
+        }
+        i = 0
+        while i < data.len {
+            if pos & 63 == 0 {
+                ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+            }
+            (mut out).push(xor8(data[i] as int, ks[pos & 63] as int) as byte)
+            pos += 1
+            i += 1
+        }
+        i = 0
+        while i < padding.len {
+            if pos & 63 == 0 {
+                ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+            }
+            (mut out).push(xor8(padding[i] as int, ks[pos & 63] as int) as byte)
+            pos += 1
+            i += 1
+        }
+        let otk = chacha20.block(k.main, 0, n)
+        let tag = chacha20.poly1305(otk[0..32], out)
+        wire.put_raw(mut out, tag)
+        return out
+    }
+    let mid_len = data.len - head_take >> 6 << 6
+    var out = chacha20.stream_xor(k.main, 2, n, data[head_take..head_take + mid_len])
+    (mut out).reserve(4 + body + tag_len())
+    let extra = 4 + body - mid_len
+    var e = 0
+    while e < extra {
+        (mut out).push(0 as byte)
+        e += 1
+    }
+    shift_right_68(mut out, mid_len)
+    out[0] = enc_len[0]
+    out[1] = enc_len[1]
+    out[2] = enc_len[2]
+    out[3] = enc_len[3]
+    out[4] = xor8(padding.len, ks1[0] as int) as byte
+    var j = 0
+    while j < prefix.len {
+        out[5 + j] = xor8(prefix[j] as int, ks1[1 + j] as int) as byte
+        j += 1
+    }
+    var d = 0
+    while d < head_take {
+        out[5 + prefix.len + d] = xor8(data[d] as int, ks1[1 + prefix.len + d] as int) as byte
+        d += 1
+    }
+    var pos = 64 + mid_len
+    var ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+    var di = head_take + mid_len
+    while di < data.len {
+        out[4 + pos] = xor8(data[di] as int, ks[pos & 63] as int) as byte
+        pos += 1
+        di += 1
+        if pos & 63 == 0 && pos < body {
+            ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+        }
+    }
+    var qi = 0
+    while qi < padding.len {
+        out[4 + pos] = xor8(padding[qi] as int, ks[pos & 63] as int) as byte
+        pos += 1
+        qi += 1
+        if pos & 63 == 0 && pos < body {
+            ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+        }
+    }
+    let otk = chacha20.block(k.main, 0, n)
+    let tag = chacha20.poly1305(otk[0..32], out)
+    wire.put_raw(mut out, tag)
+    out
+}
+
 /// The plaintext packet length from its 4 encrypted bytes. It is not
 /// yet authenticated: the caller bounds it, then `open` checks the tag
 /// over these same bytes.
