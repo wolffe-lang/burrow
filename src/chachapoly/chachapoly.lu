@@ -77,39 +77,110 @@ fn xor8(a: int, b: int) -> int {
     ((a as wrapping[u64] ^ b as wrapping[u64]) & 0xff) as int
 }
 
+// Shifts `buf[0..count]` right by `shift` bytes in place, back to front.
+fn shift_right(mut buf: List[byte], count: int, shift: int) {
+    if count <= 0 || shift <= 0 || count + shift > buf.len {
+        return
+    }
+    var i = count
+    while i >= 8 {
+        i -= 8
+        buf[i + shift + 7] = buf[i + 7]
+        buf[i + shift + 6] = buf[i + 6]
+        buf[i + shift + 5] = buf[i + 5]
+        buf[i + shift + 4] = buf[i + 4]
+        buf[i + shift + 3] = buf[i + 3]
+        buf[i + shift + 2] = buf[i + 2]
+        buf[i + shift + 1] = buf[i + 1]
+        buf[i + shift] = buf[i]
+    }
+    while i > 0 {
+        i -= 1
+        buf[i + shift] = buf[i]
+    }
+}
+
 /// `seal(k, seq, packet.frame(payload, padding))`, the frame never made:
-/// the padding length, the payload and the padding are each read where
-/// they lie and XORed with K_2's keystream straight into the output, one
-/// 64-byte block from chacha20 at a time. The output is the one list
-/// past the keystream's; a sealed packet's bytes are copied once.
+/// for payloads with full middle 64-byte blocks, K_2's `stream_xor`
+/// encrypts the middle directly and its output buffer is grown in place
+/// for the encrypted length, first block, tail and tag; short payloads
+/// encrypt straight into the output one 64-byte block at a time.
 pub fn seal_payload(k: Keys, seq: int, payload: List[byte], padding: List[byte]) -> List[byte] {
     let n = nonce(seq)
     let body = 1 + payload.len + padding.len
     var head = List[byte]()
     wire.put_u32(mut head, body)
-    var out = List[byte]()
-    (mut out).reserve(4 + body + tag_len())
-    wire.put_raw(mut out, chacha20.stream_xor(k.header, 0, n, head))
-    var ks = chacha20.block(k.main, 1, n)
-    (mut out).push(xor8(padding.len, ks[0] as int) as byte)
-    var pos = 1
-    var i = 0
-    while i < payload.len {
-        if pos & 63 == 0 {
-            ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+    let enc_len = chacha20.stream_xor(k.header, 0, n, head)
+    let ks1 = chacha20.block(k.main, 1, n)
+    if payload.len < 127 {
+        var out = List[byte]()
+        (mut out).reserve(4 + body + tag_len())
+        wire.put_raw(mut out, enc_len)
+        var ks = ks1
+        (mut out).push(xor8(padding.len, ks[0] as int) as byte)
+        var pos = 1
+        var i = 0
+        while i < payload.len {
+            if pos & 63 == 0 {
+                ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+            }
+            (mut out).push(xor8(payload[i] as int, ks[pos & 63] as int) as byte)
+            pos += 1
+            i += 1
         }
-        (mut out).push(xor8(payload[i] as int, ks[pos & 63] as int) as byte)
-        pos += 1
-        i += 1
+        i = 0
+        while i < padding.len {
+            if pos & 63 == 0 {
+                ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+            }
+            (mut out).push(xor8(padding[i] as int, ks[pos & 63] as int) as byte)
+            pos += 1
+            i += 1
+        }
+        let otk = chacha20.block(k.main, 0, n)
+        let tag = chacha20.poly1305(otk[0..32], out)
+        wire.put_raw(mut out, tag)
+        return out
     }
-    i = 0
-    while i < padding.len {
-        if pos & 63 == 0 {
+    let mid_len = payload.len - 63 >> 6 << 6
+    var out = chacha20.stream_xor(k.main, 2, n, payload[63..63 + mid_len])
+    (mut out).reserve(4 + body + tag_len())
+    let extra = 4 + body - mid_len
+    var e = 0
+    while e < extra {
+        (mut out).push(0 as byte)
+        e += 1
+    }
+    shift_right(mut out, mid_len, 68)
+    out[0] = enc_len[0]
+    out[1] = enc_len[1]
+    out[2] = enc_len[2]
+    out[3] = enc_len[3]
+    out[4] = xor8(padding.len, ks1[0] as int) as byte
+    var j = 0
+    while j < 63 {
+        out[5 + j] = xor8(payload[j] as int, ks1[1 + j] as int) as byte
+        j += 1
+    }
+    var pos = 64 + mid_len
+    var ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+    var pi = 63 + mid_len
+    while pi < payload.len {
+        out[4 + pos] = xor8(payload[pi] as int, ks[pos & 63] as int) as byte
+        pos += 1
+        pi += 1
+        if pos & 63 == 0 && pos < body {
             ks = chacha20.block(k.main, 1 + (pos >> 6), n)
         }
-        (mut out).push(xor8(padding[i] as int, ks[pos & 63] as int) as byte)
+    }
+    var qi = 0
+    while qi < padding.len {
+        out[4 + pos] = xor8(padding[qi] as int, ks[pos & 63] as int) as byte
         pos += 1
-        i += 1
+        qi += 1
+        if pos & 63 == 0 && pos < body {
+            ks = chacha20.block(k.main, 1 + (pos >> 6), n)
+        }
     }
     let otk = chacha20.block(k.main, 0, n)
     let tag = chacha20.poly1305(otk[0..32], out)
