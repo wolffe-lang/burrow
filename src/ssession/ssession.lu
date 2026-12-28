@@ -441,14 +441,141 @@ fn start_sftp(plan: Plan, sock: int) -> Running ! refuse.Refusal {
     }
 }
 
-fn sock_ready(c: transport.Conn, ms: int) -> bool ! refuse.Refusal {
-    if transport.buffered(c) {
-        return true
+// Persistent poll waiter keys held across turns of a server session.
+struct Watch {
+    sock_key: int,
+    out_key: int,
+    err_key: int,
+    in_key: int,
+    pty_key: int,
+    out_reg: bool,
+    err_reg: bool,
+    in_reg: bool,
+    pty_interest: int,
+    chld_seen: bool,
+}
+
+fn watch_has(ready: List[poll.Ready], key: int, mask: int) -> bool {
+    for r in ready {
+        if r.key == key && r.facts & mask != 0 {
+            return true
+        }
     }
-    var fds = List[int]()
-    (mut fds).push(transport.sock_fd(c))
-    let ready = net.wait(fds, ms) else { return io }
-    ready.len > 0
+    false
+}
+
+fn unwatch_in(mut w: poll.Waiter, mut wt: Watch, pr: Running) {
+    if pr.pty {
+        if wt.pty_interest & poll.WRITE != 0 {
+            let next = wt.pty_interest & poll.READ
+            if next == 0 {
+                poll.remove(mut w, wt.pty_key) else {}
+            } else {
+                poll.modify(mut w, wt.pty_key, next) else {}
+            }
+            wt.pty_interest = next
+        }
+    } else if wt.in_reg {
+        poll.remove(mut w, wt.in_key) else {}
+        wt.in_reg = false
+    }
+}
+
+fn close_stdin(mut w: poll.Waiter, mut wt: Watch, mut pr: Running) {
+    unwatch_in(mut w, mut wt, pr)
+    var f = copy pr.stdin
+    fs.close(take f) else {}
+    pr.in_open = false
+}
+
+fn close_stdout(mut w: poll.Waiter, mut wt: Watch, mut pr: Running) {
+    if wt.out_reg {
+        poll.remove(mut w, wt.out_key) else {}
+        wt.out_reg = false
+    }
+    var f = copy pr.stdout
+    fs.close(take f) else {}
+    pr.out_eof = true
+    if pr.err_eof {
+        wt.chld_seen = true
+    }
+}
+
+fn close_stderr(mut w: poll.Waiter, mut wt: Watch, mut pr: Running) {
+    if wt.err_reg {
+        poll.remove(mut w, wt.err_key) else {}
+        wt.err_reg = false
+    }
+    var f = copy pr.stderr
+    fs.close(take f) else {}
+    pr.err_eof = true
+    if pr.out_eof {
+        wt.chld_seen = true
+    }
+}
+
+fn close_pty_master(mut w: poll.Waiter, mut wt: Watch, mut pr: Running) {
+    if wt.pty_interest != 0 {
+        poll.remove(mut w, wt.pty_key) else {}
+        wt.pty_interest = 0
+    }
+    var f = copy pr.stdout
+    fs.close(take f) else {}
+    pr.out_eof = true
+    pr.in_open = false
+    pr.pty_open = false
+    if pr.err_eof {
+        wt.chld_seen = true
+    }
+}
+
+fn sync_watch(
+    mut w: poll.Waiter,
+    mut wt: Watch,
+    pr: Running,
+    read_out: bool,
+    write_in: bool,
+) -> () ! refuse.Refusal {
+    if pr.pty {
+        let want_r = if read_out && !pr.out_eof && pr.pty_open then poll.READ else 0
+        let want_w = if write_in && pr.in_open && pr.pty_open then poll.WRITE else 0
+        let want = want_r | want_w
+        if want != wt.pty_interest {
+            if wt.pty_interest == 0 {
+                wt.pty_key = poll.add_file(mut w, pr.master, want) else { return io }
+            } else if want == 0 {
+                poll.remove(mut w, wt.pty_key) else { return io }
+            } else {
+                poll.modify(mut w, wt.pty_key, want) else { return io }
+            }
+            wt.pty_interest = want
+        }
+        return
+    }
+    let want_out = read_out && !pr.out_eof
+    if want_out && !wt.out_reg {
+        wt.out_key = poll.add_file(mut w, pr.stdout, poll.READ) else { return io }
+        wt.out_reg = true
+    } else if !want_out && wt.out_reg {
+        poll.remove(mut w, wt.out_key) else { return io }
+        wt.out_reg = false
+    }
+    let want_err = read_out && !pr.err_eof
+    if want_err && !wt.err_reg {
+        wt.err_key = poll.add_file(mut w, pr.stderr, poll.READ) else { return io }
+        wt.err_reg = true
+    } else if !want_err && wt.err_reg {
+        poll.remove(mut w, wt.err_key) else { return io }
+        wt.err_reg = false
+    }
+    let want_in = write_in && pr.in_open
+    if want_in && !wt.in_reg {
+        wt.in_key = poll.add_file(mut w, pr.stdin, poll.WRITE) else { return io }
+        wt.in_reg = true
+    } else if !want_in && wt.in_reg {
+        poll.remove(mut w, wt.in_key) else { return io }
+        wt.in_reg = false
+    }
 }
 
 // The command's output files still open, in order: stdout, stderr.
@@ -461,55 +588,6 @@ fn outputs(pr: Running) -> List[fs.File] {
         (mut out).push(copy pr.stderr)
     }
     out
-}
-
-// One level-triggered wait on every direction that can make progress.
-// Its set is local to the idle turn: no handle can close while registered.
-fn park(
-    mut w: poll.Waiter,
-    c: transport.Conn,
-    pr: Running,
-    read_out: bool,
-    write_in: bool,
-) -> () ! refuse.Refusal {
-    let socket = net.Socket { fd: transport.sock_fd(c) }
-    let _ = poll.add_socket(mut w, socket, poll.READ) else { return io }
-    if pr.pty {
-        // The master is one handle for both directions.
-        let read = if read_out && !pr.out_eof then poll.READ else 0
-        let write = if write_in then poll.WRITE else 0
-        let interest = read | write
-        if interest != 0 {
-            let _ = poll.add_file(mut w, pr.master, interest) else { return io }
-        }
-    } else {
-        if read_out && !pr.out_eof {
-            let _ = poll.add_file(mut w, pr.stdout, poll.READ) else { return io }
-        }
-        if read_out && !pr.err_eof {
-            let _ = poll.add_file(mut w, pr.stderr, poll.READ) else { return io }
-        }
-        if write_in {
-            let _ = poll.add_file(mut w, pr.stdin, poll.WRITE) else { return io }
-        }
-    }
-    // Readiness stays until consumed; the next turn checks each direction
-    // and reaps the child rather than dispatching the event list here.
-    let _ = poll.wait(mut w, signal.child(), -1) else { return io }
-}
-
-fn wait_idle(
-    c: transport.Conn,
-    pr: Running,
-    read_out: bool,
-    write_in: bool,
-) -> () ! refuse.Refusal {
-    var w = poll.open() else { return io }
-    park(mut w, c, pr, read_out, write_in) else {
-        poll.close(take w) else {}
-        return io
-    }
-    poll.close(take w) else { return io }
 }
 
 fn reap(mut pr: Running) -> () ! refuse.Refusal {
@@ -744,28 +822,73 @@ fn turn_once(
     mut pr: Running,
     mut pending: List[byte],
     mut flow: Flow,
+    mut waiter: poll.Waiter,
+    mut wt: Watch,
     plan: Plan,
     nologin: str,
 ) -> bool ! refuse.Refusal {
     var moved = false
-    if sock_ready(c, 0)? {
+    let quiet0 = ch.eow && !pr.pty
+    if quiet0 && flow.started && !pr.out_eof {
+        close_stdout(mut waiter, mut wt, mut pr)
+        moved = true
+    }
+    let room0 = schannel.room(ch)
+    let read_out0 = flow.started && (room0 > 0 || quiet0)
+    let write_in0 = pr.in_open && pending.len > flow.pending_off
+    sync_watch(mut waiter, mut wt, pr, read_out0, write_in0)?
+    let need_now = transport.buffered(c) ||
+        moved ||
+        !pr.in_open && pending.len > flow.pending_off ||
+        pr.in_open && flow.close_in && pending.len == flow.pending_off && !pr.pty ||
+        pr.running && wt.chld_seen ||
+        pr.pty && pr.pty_open && !pr.running && !pr.out_eof && room0 > 0 ||
+        flow.started && pr.out_eof && pr.err_eof && !pr.running && !ch.got_close && !ch.sent_close
+    let ev = poll.wait(mut waiter, signal.child(), if need_now then 0 else -1) else { return io }
+    if ev.meaning == signal.child() {
+        wt.chld_seen = true
+    }
+    let sock_r = transport.buffered(c) ||
+        watch_has(ev.ready, wt.sock_key, poll.READ | poll.HANGUP | poll.ERROR)
+    let out_r = if pr.pty {
+        wt.pty_interest & poll.READ != 0 &&
+            watch_has(ev.ready, wt.pty_key, poll.READ | poll.HANGUP | poll.ERROR)
+    } else {
+        wt.out_reg && watch_has(ev.ready, wt.out_key, poll.READ | poll.HANGUP | poll.ERROR)
+    }
+    let err_r = !pr.pty &&
+        wt.err_reg &&
+        watch_has(ev.ready, wt.err_key, poll.READ | poll.HANGUP | poll.ERROR)
+    let in_w = if pr.pty {
+        wt.pty_interest & poll.WRITE != 0 &&
+            watch_has(ev.ready, wt.pty_key, poll.WRITE | poll.HANGUP | poll.ERROR)
+    } else {
+        wt.in_reg && watch_has(ev.ready, wt.in_key, poll.WRITE | poll.HANGUP | poll.ERROR)
+    }
+    if sock_r {
         // At most one packet a turn: a transport message (a PING,
         // an IGNORE, a re-exchange) is handled by `step`, which gives back
         // nothing, and the turn goes on to the command's side.
         let p = transport.step(mut c)?
         if p.len > 0 {
             on_message(mut c, mut ch, mut pr, mut pending, mut flow, plan, nologin, p)?
+            if !pr.in_open {
+                unwatch_in(mut waiter, mut wt, pr)
+            }
         }
         moved = true
     }
     // The command's input: as much as its pipe takes now.
     let queued = pending.len - flow.pending_off
-    if pr.in_open && queued > 0 {
+    if pr.in_open && queued > 0 && (in_w || !write_in0) {
         let take_n = if queued > 65536 then 65536 else queued
         let n = if flow.pending_off == 0 && take_n == pending.len {
             write_stdin(mut pr, pending, queued)
         } else {
             write_stdin(mut pr, pending[flow.pending_off..flow.pending_off + take_n], queued)
+        }
+        if !pr.in_open {
+            unwatch_in(mut waiter, mut wt, pr)
         }
         after_input_write(mut c, mut ch, pr, n)?
         if n > 0 {
@@ -789,9 +912,7 @@ fn turn_once(
     }
     // A pty cannot be half-closed: the client's EOF leaves it open.
     if pr.in_open && flow.close_in && pending.len == flow.pending_off && !pr.pty {
-        var w = copy pr.stdin
-        fs.close(take w) else {}
-        pr.in_open = false
+        close_stdin(mut waiter, mut wt, mut pr)
     }
     // PROTOCOL §2.1: after the client's eow@openssh.com (its own output is
     // closed) nothing more is sent. burrowd's read end of the command's
@@ -801,58 +922,46 @@ fn turn_once(
     // ignores it, since a pty cannot be half-closed.
     let quiet = ch.eow && !pr.pty
     if quiet && flow.started && !pr.out_eof {
-        var so = copy pr.stdout
-        fs.close(take so) else {}
-        pr.out_eof = true
+        close_stdout(mut waiter, mut wt, mut pr)
         moved = true
     }
     // The command's output, within the client's window.
     let room = schannel.room(ch)
     var out_moved = false
-    if flow.started && (room > 0 || quiet) {
-        let outs = outputs(pr)
-        if outs.len > 0 {
-            let w = signal.wait_fds(outs, signal.child(), 0) else { return io }
-            if w.ready >= 0 {
-                let is_out = !pr.out_eof && w.ready == 0
-                var f = if is_out then copy pr.stdout else copy pr.stderr
-                var eof = false
-                let got = fs.read_chunk(mut f, if quiet then 32768 else room) else {
-                    eof = true
-                    List[byte]()
-                }
-                if eof || got.len == 0 {
-                    if is_out {
-                        pr.out_eof = true
-                    } else {
-                        pr.err_eof = true
-                    }
-                    fs.close(take f) else {}
-                    if pr.pty && is_out {
-                        // The master: its end (every slave closed) ends input too.
-                        pr.in_open = false
-                        pr.pty_open = false
-                    }
-                } else if !quiet {
-                    transport.write(mut c, schannel.data_msg(mut ch, if is_out then 0 else 1, got))?
-                }
-                moved = true
-                out_moved = true
-            }
+    if flow.started && (room > 0 || quiet) && (out_r && !pr.out_eof || err_r && !pr.err_eof) {
+        let is_out = out_r && !pr.out_eof
+        var f = if is_out then copy pr.stdout else copy pr.stderr
+        var eof = false
+        let got = fs.read_chunk(mut f, if quiet then 32768 else room) else {
+            eof = true
+            List[byte]()
         }
+        if eof || got.len == 0 {
+            if pr.pty && is_out {
+                // The master: its end (every slave closed) ends input too.
+                close_pty_master(mut waiter, mut wt, mut pr)
+            } else if is_out {
+                close_stdout(mut waiter, mut wt, mut pr)
+            } else {
+                close_stderr(mut waiter, mut wt, mut pr)
+            }
+        } else if !quiet {
+            transport.write(mut c, schannel.data_msg(mut ch, if is_out then 0 else 1, got))?
+        }
+        moved = true
+        out_moved = true
     }
-    reap(mut pr)?
+    if pr.running && wt.chld_seen {
+        wt.chld_seen = false
+        reap(mut pr)?
+    }
     // On a pty the program's end is the session's: what the master
     // still holds is read, and once it stays quiet 20 ms (a child that
     // ignores SIGHUP may still hold the slave) the master is closed.
     if pr.pty && pr.pty_open && !pr.running && !pr.out_eof && !out_moved && room > 0 {
         let w = signal.wait_fds(outputs(pr), signal.child(), 20) else { return io }
         if w.ready < 0 && w.meaning == 0 {
-            var f = copy pr.stdout
-            fs.close(take f) else {}
-            pr.out_eof = true
-            pr.in_open = false
-            pr.pty_open = false
+            close_pty_master(mut waiter, mut wt, mut pr)
         }
         moved = true
     }
@@ -874,13 +983,6 @@ fn turn_once(
         }
         transport.write(mut c, schannel.close_msg(mut ch))?
         moved = true
-    }
-    if !moved && !schannel.done(ch) && !transport.buffered(c) {
-        // A full send window needs a packet from the peer, not a wake
-        // from output we cannot read. Quiet stderr is discarded regardless.
-        let read_out = flow.started && (room > 0 || quiet)
-        let write_in = pr.in_open && pending.len > flow.pending_off
-        wait_idle(c, pr, read_out, write_in)?
     }
     moved
 }
@@ -915,6 +1017,39 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
     if fs.exists("/etc/nologin") {
         nologin = fs.read_text("/etc/nologin") else "/etc/nologin exists\n"
     }
+    var waiter = poll.open() else {
+        put_name(mut failed, "io")
+        poll.Waiter {
+            set: -1,
+            kinds: List[int](),
+            handles: List[int](),
+            interests: List[int](),
+            count: 0,
+        }
+    }
+    var wt = Watch {
+        sock_key: -1,
+        out_key: -1,
+        err_key: -1,
+        in_key: -1,
+        pty_key: -1,
+        out_reg: false,
+        err_reg: false,
+        in_reg: false,
+        pty_interest: 0,
+        chld_seen: false,
+    }
+    if failed.len == 0 {
+        let sk = poll.add_socket(
+            mut waiter,
+            net.Socket { fd: transport.sock_fd(c) },
+            poll.READ,
+        ) else {
+            put_name(mut failed, "io")
+            -1
+        }
+        wt.sock_key = sk
+    }
     while !schannel.done(ch) && failed.len == 0 {
         region turn {
             let _ = turn_once(
@@ -923,6 +1058,8 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
                 mut pr,
                 mut pending,
                 mut flow,
+                mut waiter,
+                mut wt,
                 plan,
                 nologin,
             ) else |e| {
@@ -931,6 +1068,7 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
             }
         }
     }
+    poll.close(take waiter) else {}
     // Packets already whole after both CLOSEs are still read, so data after
     // the client's CLOSE is refused by name rather than dropped unseen.
     while failed.len == 0 {
