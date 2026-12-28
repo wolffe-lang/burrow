@@ -77,26 +77,16 @@ fn xor8(a: int, b: int) -> int {
     ((a as wrapping[u64] ^ b as wrapping[u64]) & 0xff) as int
 }
 
-// Shifts `buf[0..count]` right by `shift` bytes in place, back to front.
-fn shift_right(mut buf: List[byte], count: int, shift: int) {
-    if count <= 0 || shift <= 0 || count + shift > buf.len {
+// Shifts `buf[0..count]` right by 68 bytes in place, back to front.
+// Kept as a plain single-byte loop so the backend lowers it to memmove.
+fn shift_right_68(mut buf: List[byte], count: int) {
+    if count <= 0 || count + 68 > buf.len {
         return
     }
     var i = count
-    while i >= 8 {
-        i -= 8
-        buf[i + shift + 7] = buf[i + 7]
-        buf[i + shift + 6] = buf[i + 6]
-        buf[i + shift + 5] = buf[i + 5]
-        buf[i + shift + 4] = buf[i + 4]
-        buf[i + shift + 3] = buf[i + 3]
-        buf[i + shift + 2] = buf[i + 2]
-        buf[i + shift + 1] = buf[i + 1]
-        buf[i + shift] = buf[i]
-    }
     while i > 0 {
         i -= 1
-        buf[i + shift] = buf[i]
+        buf[i + 68] = buf[i]
     }
 }
 
@@ -151,7 +141,7 @@ pub fn seal_payload(k: Keys, seq: int, payload: List[byte], padding: List[byte])
         (mut out).push(0 as byte)
         e += 1
     }
-    shift_right(mut out, mid_len, 68)
+    shift_right_68(mut out, mid_len)
     out[0] = enc_len[0]
     out[1] = enc_len[1]
     out[2] = enc_len[2]
