@@ -1,0 +1,79 @@
+//! member: false
+
+// The server's receive path handles a CHANNEL_DATA message with at most
+// one copy of its data bytes, matching channel.on's fast path in
+// recvcharge_test.lu. Held as the difference between 4 KiB and 1 KiB
+// messages against one data list in the same lane.
+use std.mem.budget
+use schannel
+use wire
+
+fn bytes(n: int) -> List[byte] {
+    var d = List[byte]()
+    (mut d).reserve(n)
+    while d.len < n {
+        (mut d).push((d.len * 7 % 251) as byte)
+    }
+    d
+}
+
+fn data_msg(n: int) -> List[byte] {
+    var m = List[byte]()
+    (mut m).reserve(9 + n)
+    wire.put_u8(mut m, 94)
+    wire.put_u32(mut m, 0)
+    wire.put_string(mut m, bytes(n))
+    m
+}
+
+fn once(n: int) -> int {
+    let r = region()
+    in r {
+        var l = List[byte]()
+        (mut l).reserve(n)
+        while l.len < n {
+            (mut l).push(7 as byte)
+        }
+    }
+    budget.charged(r)
+}
+
+fn chan() -> schannel.Chan {
+    var ch = schannel.new()
+    ch.open = true
+    ch.peer = 0
+    ch.lwin = 2097152
+    ch
+}
+
+fn on_len(m: List[byte]) -> int {
+    var ch = chan()
+    let s = schannel.on(mut ch, m) else {
+        return -1
+    }
+    s.input.len
+}
+
+fn on_charge(m: List[byte]) -> List[int] {
+    let r = region()
+    var n = 0
+    in r {
+        n = on_len(m)
+    }
+    var out = List[int]()
+    (mut out).push(budget.charged(r))
+    (mut out).push(n)
+    out
+}
+
+fn main() {
+    let cb = on_charge(data_msg(4096))
+    let cs = on_charge(data_msg(1024))
+    assert(cb[1] == 4096 && cs[1] == 1024)
+    let on_more = cb[0] - cs[0]
+    let data_more = once(4096) - once(1024)
+    print(
+        "schannel: 4 KiB charged {cb[0]}, 1 KiB {cs[0]}; the 4 KiB message adds {on_more}, one data list adds {data_more}",
+    )
+    assert(on_more <= data_more, "srecvcharge: schannel.on copies CHANNEL_DATA more than once")
+}
