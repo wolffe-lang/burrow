@@ -62,6 +62,7 @@
 
 use std.env
 use std.fs
+use std.list
 use std.net
 use std.poll
 use std.process
@@ -621,7 +622,9 @@ fn status_text(v: int) -> str {
 struct Flow {
     started: bool,
     close_in: bool,
+    pending_head: int,
     pending_off: int,
+    pending_bytes: int,
 }
 
 // Writes `buf` to the command's stdin pipe; returns 0 on EAGAIN/busy, or
@@ -666,20 +669,27 @@ fn after_input_write(
     }
 }
 
-// Compacts `pending` only when the consumed prefix is at least 64 KiB
-// and at least half the buffer, keeping shifts amortized O(1).
-fn maybe_compact_pending(mut pending: List[byte], mut flow: Flow) {
-    if flow.pending_off == pending.len {
+// Compacts the chunk queue header once at least 64 consumed slots pile up
+// and outnumber live chunks, keeping queue shifts amortized O(1).
+fn compact_pending(mut pending: List[List[byte]], mut flow: Flow) {
+    if flow.pending_head >= pending.len {
         if pending.len > 0 {
             (mut pending).reset()
         }
+        flow.pending_head = 0
         flow.pending_off = 0
+        flow.pending_bytes = 0
         return
     }
-    let rem = pending.len - flow.pending_off
-    if flow.pending_off >= 65536 && flow.pending_off >= rem {
-        pipe.drop_front(mut pending, flow.pending_off)
-        flow.pending_off = 0
+    let live = pending.len - flow.pending_head
+    if flow.pending_head >= 64 && flow.pending_head >= live {
+        var i = 0
+        while i < live {
+            pending[i] = copy pending[flow.pending_head + i]
+            i += 1
+        }
+        list.truncate(mut pending, live)
+        flow.pending_head = 0
     }
 }
 
@@ -689,7 +699,7 @@ fn on_message(
     mut c: transport.Conn,
     mut ch: schannel.Chan,
     mut pr: Running,
-    mut pending: List[byte],
+    mut pending: List[List[byte]],
     mut flow: Flow,
     plan: Plan,
     nologin: str,
@@ -779,19 +789,23 @@ fn on_message(
         }
     }
     if s.input.len > 0 {
-        if pending.len == flow.pending_off {
+        if flow.pending_bytes == 0 {
             if pending.len > 0 {
                 (mut pending).reset()
+                flow.pending_head = 0
                 flow.pending_off = 0
             }
             if pr.in_open {
                 let n = write_stdin(mut pr, s.input, s.input.len)
                 after_input_write(mut c, mut ch, pr, n)?
-                if n < s.input.len {
-                    var i = n
-                    while i < s.input.len {
-                        (mut pending).push(s.input[i])
-                        i += 1
+                if pr.in_open && n < s.input.len {
+                    if n == 0 {
+                        (mut pending).push(copy s.input)
+                        flow.pending_bytes = s.input.len
+                    } else {
+                        let rest = s.input[n..s.input.len]
+                        (mut pending).push(copy rest)
+                        flow.pending_bytes = rest.len
                     }
                 }
             } else {
@@ -802,10 +816,8 @@ fn on_message(
                 }
             }
         } else {
-            maybe_compact_pending(mut pending, mut flow)
-            for b in s.input {
-                (mut pending).push(b)
-            }
+            (mut pending).push(copy s.input)
+            flow.pending_bytes += s.input.len
         }
     }
     if s.close_input {
@@ -820,7 +832,7 @@ fn turn_once(
     mut c: transport.Conn,
     mut ch: schannel.Chan,
     mut pr: Running,
-    mut pending: List[byte],
+    mut pending: List[List[byte]],
     mut flow: Flow,
     mut waiter: poll.Waiter,
     mut wt: Watch,
@@ -835,12 +847,12 @@ fn turn_once(
     }
     let room0 = schannel.room(ch)
     let read_out0 = flow.started && (room0 > 0 || quiet0)
-    let write_in0 = pr.in_open && pending.len > flow.pending_off
+    let write_in0 = pr.in_open && flow.pending_bytes > 0
     sync_watch(mut waiter, mut wt, pr, read_out0, write_in0)?
     let need_now = transport.buffered(c) ||
         moved ||
-        !pr.in_open && pending.len > flow.pending_off ||
-        pr.in_open && flow.close_in && pending.len == flow.pending_off && !pr.pty ||
+        !pr.in_open && flow.pending_bytes > 0 ||
+        pr.in_open && flow.close_in && flow.pending_bytes == 0 && !pr.pty ||
         pr.running && wt.chld_seen ||
         pr.pty && pr.pty_open && !pr.running && !pr.out_eof && room0 > 0 ||
         flow.started && pr.out_eof && pr.err_eof && !pr.running && !ch.got_close && !ch.sent_close
@@ -879,31 +891,55 @@ fn turn_once(
         moved = true
     }
     // The command's input: as much as its pipe takes now.
-    let queued = pending.len - flow.pending_off
-    if pr.in_open && queued > 0 && (in_w || !write_in0) {
-        let take_n = if queued > 65536 then 65536 else queued
-        let n = if flow.pending_off == 0 && take_n == pending.len {
-            write_stdin(mut pr, pending, queued)
-        } else {
-            write_stdin(mut pr, pending[flow.pending_off..flow.pending_off + take_n], queued)
-        }
-        if !pr.in_open {
-            unwatch_in(mut waiter, mut wt, pr)
-        }
-        after_input_write(mut c, mut ch, pr, n)?
-        if n > 0 {
+    if pr.in_open && flow.pending_bytes > 0 && in_w {
+        var wrote = 0
+        while pr.in_open && flow.pending_bytes > 0 && wrote < 65536 {
+            let chunk_len = pending[flow.pending_head].len
+            let n = if flow.pending_off == 0 {
+                write_stdin(mut pr, pending[flow.pending_head], flow.pending_bytes)
+            } else {
+                write_stdin(
+                    mut pr,
+                    pending[flow.pending_head][flow.pending_off..chunk_len],
+                    flow.pending_bytes,
+                )
+            }
+            if !pr.in_open {
+                unwatch_in(mut waiter, mut wt, pr)
+                after_input_write(mut c, mut ch, pr, n)?
+                (mut pending).reset()
+                flow.pending_head = 0
+                flow.pending_off = 0
+                flow.pending_bytes = 0
+                moved = true
+                break
+            }
+            if n == 0 {
+                break
+            }
+            after_input_write(mut c, mut ch, pr, n)?
+            wrote += n
             flow.pending_off += n
-            maybe_compact_pending(mut pending, mut flow)
+            flow.pending_bytes -= n
             moved = true
+            if flow.pending_off >= chunk_len {
+                let empty = List[byte]()
+                pending[flow.pending_head] = copy empty
+                flow.pending_head += 1
+                flow.pending_off = 0
+                compact_pending(mut pending, mut flow)
+            }
         }
-    } else if !pr.in_open && queued > 0 {
+    } else if !pr.in_open && flow.pending_bytes > 0 {
         // The command closed its input but lives on: what arrives is dropped
         // and given back like what it reads, so an honest client never stalls
         // at an empty window it has no other word to stop for (RFC 4254 §5.2,
         // §5.3). Nothing is kept, so the window stays the bound.
-        schannel.consumed(mut ch, queued)
+        schannel.consumed(mut ch, flow.pending_bytes)
         (mut pending).reset()
+        flow.pending_head = 0
         flow.pending_off = 0
+        flow.pending_bytes = 0
         let adj = schannel.adjust_msg(mut ch)
         if adj.len > 0 {
             transport.write(mut c, adj)?
@@ -911,7 +947,7 @@ fn turn_once(
         moved = true
     }
     // A pty cannot be half-closed: the client's EOF leaves it open.
-    if pr.in_open && flow.close_in && pending.len == flow.pending_off && !pr.pty {
+    if pr.in_open && flow.close_in && flow.pending_bytes == 0 && !pr.pty {
         close_stdin(mut waiter, mut wt, mut pr)
     }
     // PROTOCOL §2.1: after the client's eow@openssh.com (its own output is
@@ -1011,8 +1047,14 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
         schannel.allow_sftp(mut ch)
     }
     var pr = none_running()
-    var pending = List[byte]()
-    var flow = Flow { started: false, close_in: false, pending_off: 0 }
+    var pending = List[List[byte]]()
+    var flow = Flow {
+        started: false,
+        close_in: false,
+        pending_head: 0,
+        pending_off: 0,
+        pending_bytes: 0,
+    }
     var nologin = ""
     if fs.exists("/etc/nologin") {
         nologin = fs.read_text("/etc/nologin") else "/etc/nologin exists\n"
