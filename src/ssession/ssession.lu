@@ -623,6 +623,7 @@ struct Flow {
     close_in: bool,
     pending_head: int,
     pending_bytes: int,
+    out_burst: bool,
 }
 
 // Writes `buf` to the command's stdin pipe; returns 0 on EAGAIN/busy, or
@@ -941,7 +942,13 @@ fn turn_once(
             moved = true
         }
     }
-    if sock_r {
+    let pause_sock = flow.pending_bytes >= 65536 && (out_r || in_w) && !flow.out_burst
+    if pause_sock {
+        flow.out_burst = true
+    } else {
+        flow.out_burst = false
+    }
+    if sock_r && !pause_sock {
         // At most one packet a turn: a transport message (a PING,
         // an IGNORE, a re-exchange) is handled by `step`, which gives back
         // nothing, and the turn goes on to the command's side.
@@ -1071,7 +1078,13 @@ pub fn run(mut c: transport.Conn, mut ch: schannel.Chan, plan: Plan) -> Result {
     }
     var pr = none_running()
     var pending = List[byte]()
-    var flow = Flow { started: false, close_in: false, pending_head: 0, pending_bytes: 0 }
+    var flow = Flow {
+        started: false,
+        close_in: false,
+        pending_head: 0,
+        pending_bytes: 0,
+        out_burst: false,
+    }
     var nologin = ""
     if fs.exists("/etc/nologin") {
         nologin = fs.read_text("/etc/nologin") else "/etc/nologin exists\n"
