@@ -496,9 +496,51 @@ pub fn signal_name(n: int) -> str {
     }
 }
 
+// CHANNEL_DATA on the open channel, the bulk of a server session: its
+// fields are read where they lie in `p`, so the data is the one list
+// made (the general path below copies the message for its reader first).
+// The checks and their order match the general path.
+fn on_data(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
+    let t = p[0] as int
+    if p.len < 5 {
+        return malformed
+    }
+    let id = wire.u32_at(p, 1)
+    if !ch.open || id != local_id() {
+        note(mut ch, "message {t} for channel {id}, which burrowd did not confirm")
+        return channel_unknown
+    }
+    if p.len < 9 {
+        return malformed
+    }
+    let n = wire.u32_at(p, 5)
+    if 9 + n > p.len {
+        return malformed
+    }
+    if ch.got_eof || ch.got_close {
+        note(mut ch, "{n} bytes after the client's {if ch.got_close then "CLOSE" else "EOF"}")
+        return channel_closed
+    }
+    if n > local_max() {
+        note(mut ch, "{n} bytes in one message; burrowd's maximum packet is {local_max()}")
+        return channel_packet_too_large
+    }
+    if n > ch.lwin {
+        note(mut ch, "{n} bytes with {ch.lwin} left in burrowd's window")
+        return window_exceeded
+    }
+    ch.lwin -= n
+    var s = nothing()
+    s.input = p[9..9 + n]
+    s
+}
+
 /// Handles one message of the connection protocol.
 pub fn on(mut ch: Chan, p: List[byte]) -> Step ! refuse.Refusal {
     let t = p[0] as int
+    if t == refuse.msg_channel_data() && ch.open {
+        return on_data(mut ch, p)
+    }
     var r = wire.reader(p[1..p.len])
     var s = nothing()
     if t == refuse.msg_global_request() {
