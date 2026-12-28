@@ -50,14 +50,12 @@
 //! each burst from one to three seconds (the pinned ssh: 1.3 to 3.1 s).
 //! The server's PONGs are passed over (`src/channel`).
 //!
-//! **Waiting.** wolf-std at the pin has no single wait over a socket and a
-//! file: `net.wait` takes the network table's handles and
-//! `signal.wait_fds` takes files. So an idle turn waits up to 5 ms on the
-//! socket and then up to 5 ms on stdin; a turn that moved bytes waits on
-//! neither. Input waits at most that long; the socket is read the moment
-//! a wait sees it ready. `signal.wait_fds` needs a meaning to listen for:
-//! `resize` (SIGWINCH), whose default is to be ignored, so listening
-//! changes nothing.
+//! **Waiting.** A session keeps one `std.poll.Waiter` holding the
+//! socket and, while stdin is open and the peer's window has room, stdin
+//! too, with the session's signal meanings (`resize`, plus the enders
+//! while the terminal is raw). Each turn waits once on all of them
+//! together. If `poll.add_file` cannot register stdin, the loop falls
+//! back to short alternating waits on `net.wait` and `signal.wait_fds`.
 //!
 //! **Memory.** Each turn runs in a region of its own and keeps nothing:
 //! the connection and the channel are updated in place
@@ -72,6 +70,7 @@
 use std.fs
 use std.io
 use std.net
+use std.poll
 use std.signal
 use std.term
 use std.time
@@ -451,6 +450,69 @@ fn unescape(e: int, mut flow: Flow, got: List[byte]) -> List[byte] {
     out
 }
 
+// Persistent poll waiter keys held across turns of a session.
+struct WaitKeys {
+    ok: bool,
+    sock_key: int,
+    in_key: int,
+    in_reg: bool,
+}
+
+fn has_key(ready: List[poll.Ready], key: int) -> bool {
+    for r in ready {
+        if r.key == key {
+            return true
+        }
+    }
+    false
+}
+
+fn read_and_send_stdin(
+    mut c: transport.Conn,
+    mut ch: channel.Chan,
+    plan: Plan,
+    mut flow: Flow,
+    mut waiter: poll.Waiter,
+    mut wk: WaitKeys,
+    room: int,
+) -> () ! refuse.Refusal {
+    var inp = fs.stdin()
+    var eof = false
+    let got = fs.read_chunk(mut inp, room) else {
+        eof = true
+        List[byte]()
+    }
+    if eof || got.len == 0 {
+        flow.stdin_open = false
+        if wk.ok && wk.in_reg {
+            poll.remove(mut waiter, wk.in_key) else {}
+            wk.in_reg = false
+        }
+        transport.write(mut c, channel.eof_msg(mut ch))?
+    } else if flow.ks_on {
+        // Held for the grid; the first key after a pause starts it.
+        let out = if flow.escapes then unescape(plan.escape, mut flow, got) else copy got
+        for b in out {
+            (mut flow.held).push(b)
+        }
+        let now = time.monotonic_ns()
+        if flow.ks_next == 0 {
+            // A burst begins: its first key goes at once, the grid
+            // starts there, and the chaff's span is drawn.
+            flow.ks_next = now
+            flow.ks_span = chaff_ms(mut c)? * 1000000
+        }
+        flow.ks_until = now + flow.ks_span
+    } else if flow.escapes {
+        let out = unescape(plan.escape, mut flow, got)
+        if out.len > 0 {
+            transport.write(mut c, channel.data_msg(mut ch, out))?
+        }
+    } else {
+        transport.write(mut c, channel.data_msg(mut ch, got))?
+    }
+}
+
 // One turn: a message from the server if one is there, else input if the
 // server's window has room, else a short wait on both.
 fn turn_once(
@@ -458,6 +520,8 @@ fn turn_once(
     mut ch: channel.Chan,
     plan: Plan,
     mut flow: Flow,
+    mut waiter: poll.Waiter,
+    mut wk: WaitKeys,
 ) -> () ! refuse.Refusal {
     if flow.raw {
         let m = signal.poll(enders()) else 0
@@ -479,7 +543,7 @@ fn turn_once(
             return
         }
     }
-    if sock_ready(c, 0)? {
+    if transport.buffered(c) {
         pump(mut c, mut ch, plan)?
         return
     }
@@ -491,43 +555,98 @@ fn turn_once(
     } else {
         channel.room(ch) - flow.held.len
     }
-    if want_in && room > 0 && stdin_ready(0, mut flow)? {
-        var inp = fs.stdin()
-        var eof = false
-        let got = fs.read_chunk(mut inp, room) else {
-            eof = true
-            List[byte]()
+    let poll_in = want_in && room > 0
+    if wk.ok {
+        if poll_in && !wk.in_reg {
+            let k = poll.add_file(mut waiter, fs.stdin(), poll.READ) else -1
+            if k >= 0 {
+                wk.in_key = k
+                wk.in_reg = true
+            } else {
+                wk.ok = false
+            }
+        } else if !poll_in && wk.in_reg {
+            poll.remove(mut waiter, wk.in_key) else {}
+            wk.in_reg = false
         }
-        if eof || got.len == 0 {
-            flow.stdin_open = false
-            transport.write(mut c, channel.eof_msg(mut ch))?
-        } else if flow.ks_on {
-            // Held for the grid; the first key after a pause starts it.
-            let out = if flow.escapes then unescape(plan.escape, mut flow, got) else copy got
-            for b in out {
-                (mut flow.held).push(b)
-            }
-            let now = time.monotonic_ns()
-            if flow.ks_next == 0 {
-                // A burst begins: its first key goes at once, the grid
-                // starts there, and the chaff's span is drawn.
-                flow.ks_next = now
-                flow.ks_span = chaff_ms(mut c)? * 1000000
-            }
-            flow.ks_until = now + flow.ks_span
-        } else if flow.escapes {
-            let out = unescape(plan.escape, mut flow, got)
-            if out.len > 0 {
-                transport.write(mut c, channel.data_msg(mut ch, out))?
-            }
+    }
+    if wk.ok {
+        let set = if flow.raw {
+            signal.resize() | enders()
+        } else if ch.pty_ok && flow.tty_in {
+            signal.resize()
         } else {
-            transport.write(mut c, channel.data_msg(mut ch, got))?
+            0
+        }
+        let ms = wait_ms(flow)
+        let ev = poll.wait(mut waiter, set, ms) else { return io }
+        if ev.meaning == signal.resize() {
+            flow.winch = true
+        } else if ev.meaning != 0 {
+            flow.ended = ev.meaning
+            return
+        }
+        let sock_r = has_key(ev.ready, wk.sock_key)
+        if sock_r {
+            pump(mut c, mut ch, plan)?
+            if flow.ks_on || flow.escapes || channel.done(ch) || flow.quit || flow.ended != 0 {
+                return
+            }
+        }
+        if poll_in &&
+            wk.in_reg &&
+            has_key(ev.ready, wk.in_key) &&
+            flow.stdin_open &&
+            !ch.sent_eof &&
+            !ch.eow &&
+            !ch.got_close {
+            let room2 = if sock_r {
+                if flow.esc_pending {
+                    channel.room(ch) - 1 - flow.held.len
+                } else {
+                    channel.room(ch) - flow.held.len
+                }
+            } else {
+                room
+            }
+            if room2 > 0 {
+                read_and_send_stdin(mut c, mut ch, plan, mut flow, mut waiter, mut wk, room2)?
+            }
         }
         return
     }
+    if sock_ready(c, 0)? {
+        pump(mut c, mut ch, plan)?
+        return
+    }
+    if poll_in && stdin_ready(0, mut flow)? {
+        read_and_send_stdin(mut c, mut ch, plan, mut flow, mut waiter, mut wk, room)?
+        return
+    }
     let ms = wait_ms(flow)
-    if !sock_ready(c, ms)? && want_in && room > 0 {
+    if !sock_ready(c, ms)? && poll_in {
         let _ = stdin_ready(ms, mut flow)?
+    }
+}
+
+fn run_turns(
+    mut c: transport.Conn,
+    mut ch: channel.Chan,
+    plan: Plan,
+    mut flow: Flow,
+) -> () ! refuse.Refusal {
+    var waiter = poll.open() else { return io }
+    defer poll.close(take waiter) else {}
+    var wk = WaitKeys { ok: false, sock_key: -1, in_key: -1, in_reg: false }
+    let sk = poll.add_socket(mut waiter, net.Socket { fd: transport.sock_fd(c) }, poll.READ) else -1
+    if sk >= 0 {
+        wk.sock_key = sk
+        wk.ok = true
+    }
+    while !channel.done(ch) && !flow.quit && flow.ended == 0 {
+        region turn {
+            turn_once(mut c, mut ch, plan, mut flow, mut waiter, mut wk)?
+        }
     }
 }
 
@@ -614,11 +733,7 @@ pub fn run(
         ks_span: 0,
         held: List[byte](),
     }
-    while !channel.done(ch) && !flow.quit && flow.ended == 0 {
-        region turn {
-            turn_once(mut c, mut ch, plan, mut flow)?
-        }
-    }
+    run_turns(mut c, mut ch, plan, mut flow)?
     if flow.quit {
         // `~.`: what was typed before it sent, the line written while the
         // terminal is still raw, then the terminal put back; nothing more
