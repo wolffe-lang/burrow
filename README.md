@@ -53,12 +53,16 @@ none`, `EscapeChar`, `GlobalKnownHostsFile`, `HashKnownHosts`, `HostKeyAlias`,
 no`, `User` and `UserKnownHostsFile`. Anything else is refused by name, never
 ignored.
 
-A positive `ConnectTimeout` gives name lookup, every TCP address tried, and
-initial SSH identification and key exchange one shared deadline in seconds.
-Counting name lookup is stricter than the OpenSSH manual promises. The
-clock stops when the first key exchange completes, not when TCP connects;
-it does not limit the remote command or a later rekey. Omit the option or set
-it to zero to retain the default system TCP timeout.
+`ConnectTimeout` is one limit in seconds, from the start of the name lookup to
+the end of the first key exchange. The lookup, every address tried, the
+server's identification and the key exchange share it; none starts it again.
+An address that never answers can use all of it, so the ones after it are not
+tried. When it runs out burrow exits 255 and says where it was waiting: the
+name lookup, the connection, the banner exchange or the initial key exchange.
+It limits nothing later: not the login, the command or a later key exchange.
+The pinned `ssh` limits neither the lookup nor the key exchange, though its
+manual says the key exchange is covered. Without the option, or with 0, the
+system's own TCP timeout applies.
 
 The home directory behind `~` (the default `~/.ssh/config`,
 `~/.ssh/id_ed25519`, `~/.ssh/known_hosts` and `~/.ssh/known_hosts2`, and `~/`
@@ -380,7 +384,8 @@ signal, stdin a pipe and stdin a terminal), den's exact argv,
 adjusts its window, sends data after CLOSE, oversize packets and data, an
 unrequested USERAUTH_SUCCESS, an `exit-status` for another channel, `x11`
 and agent channel opens, a refused shell request, and an IGNORE or a stream of PINGs while it waits for
-burrow's input. `tools/measure-session` holds login to first
+burrow's input. They also run `tools/check-connect-timeout.py`, which stalls the
+name lookup, the connection, the identification and the key exchange in turn. `tools/measure-session` holds login to first
 byte and `cat` throughput to stated margins against the pinned `ssh`;
 `tools/measure-handshake` compares the cost of a handshake (evidence only).
 
