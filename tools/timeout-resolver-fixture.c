@@ -39,6 +39,10 @@ int getaddrinfo(const char *name, const char *service, const struct addrinfo *hi
     if (name == NULL || getenv("BURROW_DEADLINE_EVENTS") == NULL) {
         return real(name, service, hints, result);
     }
+    if (hints != NULL && (hints->ai_flags & AI_NUMERICHOST) != 0) {
+        /* POSIX: no name service is asked. It answers a literal or fails at once. */
+        return real(name, service, hints, result);
+    }
     if (!strcmp(name, "deadline-stall.invalid")) {
         note("resolve", "stall");
         pause_ms(4000);
