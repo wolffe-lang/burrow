@@ -1,0 +1,12 @@
+//! member: true
+//!
+//! Time left before an absolute process-monotonic end, in milliseconds.
+
+/// A zero result is expiry, not an unbounded wait. Accept the clock reading
+/// explicitly so every handoff and the equality boundary can be tested.
+pub fn left_at(end: int, now: int) -> int {
+    if now >= end {
+        return 0
+    }
+    end - now
+}

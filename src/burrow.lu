@@ -39,6 +39,7 @@ use std.io
 use account
 use auth
 use channel
+use clientdial
 use config
 use keyfile
 use refuse
@@ -206,6 +207,17 @@ fn identities(s: config.Settings, explicit: bool) -> Ids {
     ids
 }
 
+fn dial_client(opts: transport.Options, bounded: bool) -> transport.Conn ! refuse.Refusal {
+    if !bounded {
+        return transport.dial(opts)
+    }
+    // Config bounds ConnectTimeout to a day. Read the clock once before the
+    // first lookup, then hand the same end to the TCP dial and the transport.
+    let end = time_now_ms() + opts.timeout_ms
+    let sock = clientdial.connect(opts.host, opts.port, end)?
+    transport.client_socket(take sock, opts, end)
+}
+
 fn run(s: config.Settings, pty: bool) -> int {
     let ids = identities(s, s.ids_explicit)
     if ids.refused != "" {
@@ -229,7 +241,7 @@ fn run(s: config.Settings, pty: bool) -> int {
     if s.connect_timeout > 0 {
         opts.timeout_ms = s.connect_timeout * 1000
     }
-    var c = transport.dial(opts) else |e| {
+    var c = dial_client(opts, s.connect_timeout > 0) else |e| {
         let name = "{e}"
         if name == "connect_refused" {
             eprint("{program()}: connect to host {s.hostname} port {s.port}: Connection refused\r")

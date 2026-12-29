@@ -81,6 +81,7 @@ use std.fs
 use std.list
 use std.net
 use std.time
+use deadline
 use entropy
 use hostkey
 use kex
@@ -154,6 +155,8 @@ pub fn monitor_signer(k_s: List[byte], to: fs.File, from: fs.File) -> Signer {
 pub struct Conn {
     sock: net.Socket,
     opts: Options,
+    initial_end_ms: int,
+    initial_kex: bool,
     inbuf: List[byte],
     inpos: int,
     next_read: int,
@@ -238,7 +241,7 @@ fn join(xs: List[str]) -> str {
 
 /// Opens the TCP connection (no bytes sent yet).
 pub fn dial(opts: Options) -> Conn ! refuse.Refusal {
-    var sock = net.connect(net.endpoint(opts.host, opts.port)) else |e| match e {
+    let sock = net.connect(net.endpoint(opts.host, opts.port)) else |e| match e {
         refused => {
             return connect_refused
         },
@@ -249,12 +252,22 @@ pub fn dial(opts: Options) -> Conn ! refuse.Refusal {
             return io
         },
     }
-    net.set_deadline(mut sock, opts.timeout_ms) else {
+    client_socket(take sock, opts, 0)
+}
+
+/// Take the connected socket and the original end from the client's dial.
+/// Zero retains the ordinary relative I/O policy throughout the connection.
+pub fn client_socket(take sock: net.Socket, opts: Options, end: int) -> Conn ! refuse.Refusal {
+    var s = sock
+    net.set_deadline(mut s, opts.timeout_ms) else {
+        net.close(take s) else {}
         return io
     }
     Conn {
-        sock: sock,
+        sock: s,
         opts: copy opts,
+        initial_end_ms: end,
+        initial_kex: false,
         inbuf: List[byte](),
         inpos: 0,
         next_read: 65536,
@@ -320,8 +333,44 @@ fn compact(mut c: Conn) {
     c.inpos = 0
 }
 
+fn note_initial_timeout(mut c: Conn) {
+    if c.initial_kex {
+        note(mut c, "Connection timed out during the initial key exchange")
+    } else {
+        note(mut c, "Connection timed out during banner exchange")
+    }
+}
+
+// Buffered progress has the same end as I/O. In particular neither a packet
+// already in the buffer nor a successful read at the end renews the budget.
+fn guard_initial(mut c: Conn) -> () ! refuse.Refusal {
+    if c.initial_end_ms > 0 && deadline.left_at(c.initial_end_ms, time_now_ms()) == 0 {
+        note_initial_timeout(mut c)
+        return timeout
+    }
+}
+
+fn read_opening(mut c: Conn, max: int) -> List[byte] ! refuse.Refusal {
+    let got = net.read_bytes_until(mut c.sock, max, time.Instant { ms: c.initial_end_ms }) else |e| match e {
+        closed => {
+            note(mut c, "the server closed the connection")
+            return closed
+        },
+        timeout => {
+            note_initial_timeout(mut c)
+            return timeout
+        },
+        io => { return io },
+    }
+    guard_initial(mut c)?
+    got
+}
+
 // One read of at most `max` bytes.
 fn read_some(mut c: Conn, max: int) -> List[byte] ! refuse.Refusal {
+    if c.initial_end_ms > 0 {
+        return read_opening(mut c, max)
+    }
     net.read_bytes(mut c.sock, max) else |e| match e {
         closed => {
             note(mut c, "the server closed the connection")
@@ -359,7 +408,26 @@ fn fill(mut c: Conn) -> () ! refuse.Refusal {
     fill_upto(mut c, 65536)?
 }
 
+fn send_opening(mut c: Conn, bytes: List[byte]) -> () ! refuse.Refusal {
+    net.write_bytes_until(mut c.sock, bytes, time.Instant { ms: c.initial_end_ms }) else |e| match e {
+        closed => {
+            note(mut c, "the server closed the connection")
+            return closed
+        },
+        timeout => {
+            note_initial_timeout(mut c)
+            return timeout
+        },
+        invalid => { return io },
+        io => { return io },
+    }
+    guard_initial(mut c)?
+}
+
 fn send_raw(mut c: Conn, bytes: List[byte]) -> () ! refuse.Refusal {
+    if c.initial_end_ms > 0 {
+        return send_opening(mut c, bytes)
+    }
     net.write_bytes(mut c.sock, bytes) else |e| match e {
         closed => {
             note(mut c, "the server closed the connection")
@@ -436,13 +504,16 @@ fn accepted(mut c: Conn, take o: packet.Opened) -> List[byte] ! refuse.Refusal {
 
 fn read_packet(mut c: Conn) -> List[byte] ! refuse.Refusal {
     loop {
+        guard_initial(mut c)?
         let p = buffered_packet(mut c)?
         if p.len > 0 {
+            guard_initial(mut c)?
             return p
         }
         if c.inpos == c.inbuf.len {
             let q = direct_packet(mut c)?
             if q.len > 0 {
+                guard_initial(mut c)?
                 return q
             }
         } else {
@@ -475,6 +546,7 @@ pub fn start(mut c: Conn) -> () ! refuse.Refusal {
     send_raw(mut c, version.client_line())?
     say(c, 1, "Local version string {version.client_ident()}")
     loop {
+        guard_initial(mut c)?
         note(mut c, "the server's identification")
         let s = version.scan(c.inbuf[c.inpos..c.inbuf.len])?
         if s.found {
@@ -491,6 +563,8 @@ pub fn start(mut c: Conn) -> () ! refuse.Refusal {
         }
         fill(mut c)?
     }
+    guard_initial(mut c)?
+    c.initial_kex = true
     exchange(mut c, List[byte]())?
 }
 
@@ -789,6 +863,13 @@ fn exchange(mut c: Conn, theirs: List[byte]) -> () ! refuse.Refusal {
         return malformed
     }
     packet.take_keys(mut c.rx, s2c, c.strict)
+    if initial {
+        // Receiving a ready packet is not enough. The shared timer ends
+        // only after the peer's first NEWKEYS has been accepted and applied.
+        guard_initial(mut c)?
+        c.initial_end_ms = 0
+        c.initial_kex = false
+    }
     say(c, 1, "SSH2_MSG_NEWKEYS received")
     c.exchanges += 1
     c.keyed_at_ns = time.monotonic_ns()
@@ -1060,6 +1141,8 @@ pub fn adopt(take sock: net.Socket, opts: Options, signer: Signer) -> Conn ! ref
     var c = Conn {
         sock: s,
         opts: copy opts,
+        initial_end_ms: 0,
+        initial_kex: false,
         inbuf: List[byte](),
         inpos: 0,
         next_read: 65536,

@@ -52,8 +52,8 @@ def source_unchanged():
     # b7838725154abf904eac49d7bbae22db1357dd40526f75002caf3e47e5367a98: the queued
     # PONG during its own exchange (burrow#55); before it,
     # fe698cf4d4481ec05bfd1546a3d1e09fb39844e0ee34995371c9b1900c0b0e89.
-    expected={'src/burrow.lu':'6c75313675876021d4f297db4c955b34070054867d3c65f6394079dd9b6d713a',
-              'src/transport/transport.lu':'1249746677582448f261808a643f081f22a34f406cd15a2438a3ccb0af264103'}
+    expected={'src/burrow.lu':'00c848fb41f57889b89f88d1537426fc3a3e12b0536f3b71fd6bc9909c7f5880',
+              'src/transport/transport.lu':'88f8aef9a837e2d08d53167a9de76dc1f8eefe32728960df35310a865c1c1ab2'}
     for name,want in expected.items():
         source=(ROOT/name).read_text()
         source=re.sub(r'^// rekey-meta helper begin\n.*?^// rekey-meta helper end\n\n','',source,flags=re.M|re.S)

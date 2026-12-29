@@ -1,0 +1,88 @@
+//! member: true
+//!
+//! The command-line client's bounded TCP path. Keep the Wolf-only start and
+//! finish primitives out of the shared transport used by Lupin's rows.
+
+use std.net
+use deadline
+use refuse
+
+fn finish(fd: int, end: int) -> () ! {io, refused, timeout, unreachable} {
+    loop {
+        if deadline.left_at(end, time_now_ms()) == 0 {
+            return timeout
+        }
+        net_connect_finish(fd) else |e| match e {
+            busy => {
+                let left = deadline.left_at(end, time_now_ms())
+                if left == 0 {
+                    return timeout
+                }
+                let _ = net_wait([fd], left)?
+                continue
+            },
+            io => { return io },
+            refused => { return refused },
+            timeout => { return timeout },
+            unreachable => { return unreachable },
+        }
+        if deadline.left_at(end, time_now_ms()) == 0 {
+            return timeout
+        }
+        return
+    }
+}
+
+fn attempt(addr: str, port: int, end: int) -> net.Socket ! {
+    invalid,
+    io,
+    refused,
+    timeout,
+    unreachable,
+    unsupported,
+} {
+    let fd = net_connect_start(addr, port)?
+    finish(fd, end) else |e| {
+        net_close(fd) else {}
+        return e
+    }
+    net.Socket { fd: fd }
+}
+
+/// Resolve in host order and try each numeric address against one end.
+/// A refused or abandoned attempt owns no socket at the next iteration.
+pub fn connect(host: str, port: int, end: int) -> net.Socket ! refuse.Refusal {
+    let addresses = net_resolve_until(host, end) else |e| {
+        if deadline.left_at(end, time_now_ms()) == 0 {
+            return timeout
+        }
+        match e {
+            timeout => { return timeout },
+            invalid => { return io },
+            not_found => { return io },
+            io => { return io },
+        }
+    }
+    var last: refuse.Refusal = io
+    for addr in addresses {
+        if deadline.left_at(end, time_now_ms()) == 0 {
+            return timeout
+        }
+        let sock = attempt(addr, port, end) else |e| {
+            match e {
+                refused => { last = connect_refused },
+                timeout => { last = timeout },
+                unsupported => {},
+                invalid => { last = io },
+                unreachable => { last = io },
+                io => { last = io },
+            }
+            continue
+        }
+        return sock
+    }
+    if deadline.left_at(end, time_now_ms()) == 0 {
+        return timeout
+    }
+    return last
+}
