@@ -26,23 +26,33 @@
 # Poly1305 reads each block in place: a 32 KiB packet's MAC no longer
 # charges about 961 KiB of the turn's region (burrow#85).
 
+# 2026-12-29: wolf 0.2.49 and lupin 0.1.64.
+# Wolf release 502075422; the tag points to 3ef6edd0.
+# Wolf assets: 963934328, 963833208, 963847245.
+# Lupin release 482260134; assets: 881679802, 881617611, 881642115.
+# Asset order: macOS arm64, Linux x86-64, Linux arm64.
+# Wolf digests come from the release record. Lupin digests agree with two
+# release API reads, the downloaded archives and existing toolchain pins.
+# Wolf still bundles wolf-std 20e8daba; keep the separate std pin
+# at dc43e7c6 for its in-place Poly1305 block reads.
+
 [wolf]
-version = "0.2.44"
+version = "0.2.49"
 repo = "wolffe-lang/wolf-lang"
-rev = "ee205c208a6d39c0b2a247a15fc117e36e67611e"
-version_line = "wolf 0.2.44 (wolfgang, pin ee205c2)"
-aarch64-apple-darwin = "602b7887e9462a7911858e7e21b3bb80633e4fb838f17e3c2f82459798369aa0"
-x86_64-unknown-linux-gnu = "2e241838169b101af336ed047301f9e56b6534c256a85f96b7d9ee001d6b85a1"
-aarch64-unknown-linux-gnu = "b85b90c063131ed83739ca2f7abea21dcc54c42399c6e19d0f0a9bdb2d104766"
+rev = "3ef6edd09ecc9867c3df86565f6fb2e0f269da89"
+version_line = "wolf 0.2.49 (wolfgang, pin 3ef6edd)"
+aarch64-apple-darwin = "fb1193d84bea40ef5806f9231b29f6f395f71b48ad67ca2d176138df877788e5"
+x86_64-unknown-linux-gnu = "32b1dd9075a4d7f9675d3856d92128680bc2e5d802737c20b94c6392597b9b6d"
+aarch64-unknown-linux-gnu = "0515a58752cc5f464c3897a61a678053fdb2b1a98cead8440569568e4ae39f29"
 
 [lupin]
-version = "0.1.63"
+version = "0.1.64"
 repo = "wolffe-lang/wolf-interp"
-rev = "2becebc40bfb897de99c8e38f972566a5ae3059b"
-version_line = "lupin 0.1.63 (wolf-interp, reference interpreter at pin 5f1f1c9)"
-aarch64-apple-darwin = "8e6a14d7192170275af558f7258f1705c70ea9b7b7721ef87db9949d20d4482a"
-x86_64-unknown-linux-gnu = "45e71c6f8f577f045312d58be28e70abd5f94f2160740043976da041501df554"
-aarch64-unknown-linux-gnu = "3a8e83f26cf24a3a40450e1508fe66b51abdf53d077107dcac33f3768fd92a6e"
+rev = "2c8aa5ec48552e3b2fd4039cad1f23aca50f3bdd"
+version_line = "lupin 0.1.64 (wolf-interp, reference interpreter at pin 5f1f1c9)"
+aarch64-apple-darwin = "b8c153dcc3e0f88d53de905cb9b89604ed5ff0de2e057a5056ee9b08a8ac586d"
+x86_64-unknown-linux-gnu = "4a88f2af64298e8972f65052ddf438ac4e9a5dbd52cd0423b32de88267aea882"
+aarch64-unknown-linux-gnu = "6cd048c0d73dafb63403a4409157ebff476c7a2738d81b1a04406b8fe023f329"
 
 [std]
 repo = "wolffe-lang/wolf-std"
