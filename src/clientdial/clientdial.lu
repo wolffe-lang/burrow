@@ -44,7 +44,12 @@ fn attempt(addr: str, port: int, end: int) -> net.Socket ! {
     let fd = net_connect_start(addr, port)?
     finish(fd, end) else |e| {
         net_close(fd) else {}
-        return e
+        match e {
+            io => { return io },
+            refused => { return refused },
+            timeout => { return timeout },
+            unreachable => { return unreachable },
+        }
     }
     net.Socket { fd: fd }
 }
@@ -63,26 +68,30 @@ pub fn connect(host: str, port: int, end: int) -> net.Socket ! refuse.Refusal {
             io => { return io },
         }
     }
-    var last: refuse.Refusal = io
+    // The last failure by name: an error is raised, never kept in a variable.
+    var last = "io"
     for addr in addresses {
         if deadline.left_at(end, time_now_ms()) == 0 {
             return timeout
         }
         let sock = attempt(addr, port, end) else |e| {
             match e {
-                refused => { last = connect_refused },
-                timeout => { last = timeout },
+                refused => { last = "connect_refused" },
+                timeout => { last = "timeout" },
                 unsupported => {},
-                invalid => { last = io },
-                unreachable => { last = io },
-                io => { last = io },
+                invalid => { last = "io" },
+                unreachable => { last = "io" },
+                io => { last = "io" },
             }
             continue
         }
         return sock
     }
-    if deadline.left_at(end, time_now_ms()) == 0 {
+    if last == "timeout" || deadline.left_at(end, time_now_ms()) == 0 {
         return timeout
     }
-    return last
+    if last == "connect_refused" {
+        return connect_refused
+    }
+    return io
 }
