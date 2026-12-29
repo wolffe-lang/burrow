@@ -1,5 +1,9 @@
 ## Unreleased
 
+- A positive `ConnectTimeout` now covers name lookup, all TCP attempts,
+  and the first SSH key exchange on one clock. A timed-out handshake
+  reports whether it was waiting for identification or key exchange.
+
 - Pin wolf 0.2.49 and lupin 0.1.64. The separate wolf-std pin stays at
   `dc43e7c6`, which has in-place Poly1305 block reads. The client still
   uses its existing TCP connect path.
