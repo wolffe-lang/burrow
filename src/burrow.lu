@@ -208,14 +208,27 @@ fn identities(s: config.Settings, explicit: bool) -> Ids {
     ids
 }
 
-fn dial_client(opts: transport.Options, bounded: bool) -> transport.Conn ! refuse.Refusal {
-    if !bounded {
+// What a dial was waiting for: the name lookup, or "" once it has answered.
+struct Dialing {
+    waiting: str,
+}
+
+// `within` is ConnectTimeout in milliseconds, 0 for none.
+fn dial_client(
+    opts: transport.Options,
+    within: int,
+    mut at: Dialing,
+) -> transport.Conn ! refuse.Refusal {
+    if within == 0 {
         return transport.dial(opts)
     }
-    // Config bounds ConnectTimeout to a day. Read the clock once before the
-    // first lookup, then hand the same end to the TCP dial and the transport.
-    let end = deadline.start_at(time_now_ms(), opts.timeout_ms)
-    let sock = clientdial.connect(opts.host, opts.port, end)?
+    // Read the clock once, before the lookup, and hand the same end to the
+    // lookup, every TCP attempt and the transport's first key exchange.
+    let end = deadline.start_at(time_now_ms(), within)
+    at.waiting = "name lookup of {opts.host}"
+    let addresses = clientdial.lookup(opts.host, end)?
+    at.waiting = ""
+    let sock = clientdial.connect(addresses, opts.port, end)?
     transport.client_socket(take sock, opts, end)
 }
 
@@ -239,10 +252,15 @@ fn run(s: config.Settings, pty: bool) -> int {
     if s.rekey_seconds > 0 {
         opts.rekey_seconds = s.rekey_seconds
     }
-    if s.connect_timeout > 0 {
-        opts.timeout_ms = s.connect_timeout * 1000
+    // Config bounds ConnectTimeout to a day. It limits the time to the end of
+    // the first key exchange and no wait after it, so it never shortens the
+    // ordinary wait for a reply; a longer one lengthens it.
+    let within = s.connect_timeout * 1000
+    if within > opts.timeout_ms {
+        opts.timeout_ms = within
     }
-    var c = dial_client(opts, s.connect_timeout > 0) else |e| {
+    var at = Dialing { waiting: "" }
+    var c = dial_client(opts, within, mut at) else |e| {
         let name = "{e}"
         if name == "connect_refused" {
             eprint("{program()}: connect to host {s.hostname} port {s.port}: Connection refused\r")
@@ -252,6 +270,9 @@ fn run(s: config.Settings, pty: bool) -> int {
             )
         } else {
             eprint("{program()}: connect to host {s.hostname} port {s.port}: failed")
+        }
+        if name == "timeout" && at.waiting != "" {
+            return refusal(name, at.waiting)
         }
         return refusal(name, "connect to host {s.hostname} port {s.port}")
     }

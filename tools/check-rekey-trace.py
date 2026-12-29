@@ -55,7 +55,7 @@ def source_unchanged():
     # Both files now share the initial connection deadline. Before it the
     # client pin was 6c75313675876021d4f297db4c955b34070054867d3c65f6394079dd9b6d713a
     # and the transport pin was 1249746677582448f261808a643f081f22a34f406cd15a2438a3ccb0af264103.
-    expected={'src/burrow.lu':'8182fae9396d3b9cd00f27ddd155f54cbe2b5a8fceb7ed1dc9a176c157334b61',
+    expected={'src/burrow.lu':'8620aa975475a8bfc64b38c054cd116375a49df1dbc2fa443158eb0bed5b5094',
               'src/transport/transport.lu':'5c109792a8196df1802c885ebdd913bae9fdd9a7312a493a881db5de54b0ea4c'}
     for name,want in expected.items():
         source=(ROOT/name).read_text()

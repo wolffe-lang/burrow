@@ -54,27 +54,70 @@ fn attempt(addr: str, port: int, end: int) -> net.Socket ! {
     net.Socket { fd: fd }
 }
 
-/// Resolve in host order and try each numeric address against one end.
-/// A refused or abandoned attempt owns no socket at the next iteration.
-pub fn connect(host: str, port: int, end: int) -> net.Socket ! refuse.Refusal {
-    let addresses = net_resolve_until(host, end) else |e| {
-        if deadline.left_at(end, time_now_ms()) == 0 {
-            return timeout
-        }
-        match e {
-            timeout => { return timeout },
-            invalid => { return io },
-            not_found => { return io },
-            io => { return io },
-        }
+// Whether `host` is an IPv6 address with a numeric scope (`fe80::1%2`). The
+// numeric dials below take no scope, and a name never holds a `%`.
+fn scoped(host: str, end: int) -> bool {
+    let parts = host.split("%")
+    if parts.len != 2 || !parts[0].contains(":") {
+        return false
     }
+    let zone = parts[1].to_int() else -1
+    if zone < 0 || zone > 4294967295 || "{zone}" != parts[1] {
+        return false
+    }
+    // A literal answers itself without a lookup; anything else with a `:`
+    // is invalid.
+    let literal = net_resolve_until(parts[0], end) else List[str]()
+    literal.len == 1
+}
+
+/// The numeric addresses of `host`, in the resolver's order.
+pub fn lookup(host: str, end: int) -> List[str] ! refuse.Refusal {
+    if scoped(host, end) {
+        return [host]
+    }
+    net_resolve_until(host, end) else |e| match e {
+        timeout => { return timeout },
+        invalid => { return io },
+        not_found => { return io },
+        io => { return io },
+    }
+}
+
+fn attempt_scoped(addr: str, port: int, end: int) -> net.Socket ! {invalid, io, refused, timeout} {
+    let left = deadline.left_at(end, time_now_ms())
+    if left == 0 {
+        return timeout
+    }
+    // `addr` is numeric, so this dial makes no lookup.
+    net.Socket { fd: net_connect_within(net.endpoint(addr, port), left)? }
+}
+
+fn dial_one(addr: str, port: int, end: int) -> net.Socket ! {
+    invalid,
+    io,
+    refused,
+    timeout,
+    unreachable,
+    unsupported,
+} {
+    if addr.contains("%") {
+        return attempt_scoped(addr, port, end)?
+    }
+    attempt(addr, port, end)?
+}
+
+/// Try each address in turn against one end. An address that never answers
+/// uses all the time there is; one that fails at once leaves the rest of it.
+/// A failed attempt's socket is closed before the next.
+pub fn connect(addresses: List[str], port: int, end: int) -> net.Socket ! refuse.Refusal {
     // The last failure by name: an error is raised, never kept in a variable.
     var last = "io"
     for addr in addresses {
         if deadline.left_at(end, time_now_ms()) == 0 {
             return timeout
         }
-        let sock = attempt(addr, port, end) else |e| {
+        let sock = dial_one(addr, port, end) else |e| {
             match e {
                 refused => { last = "connect_refused" },
                 timeout => { last = "timeout" },
