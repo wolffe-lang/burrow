@@ -53,6 +53,13 @@ none`, `EscapeChar`, `GlobalKnownHostsFile`, `HashKnownHosts`, `HostKeyAlias`,
 no`, `User` and `UserKnownHostsFile`. Anything else is refused by name, never
 ignored.
 
+A positive `ConnectTimeout` gives name lookup, every TCP address tried, and
+initial SSH identification and key exchange one shared deadline in seconds.
+Counting name lookup is stricter than the OpenSSH manual promises. The
+clock stops when the first key exchange completes, not when TCP connects;
+it does not limit the remote command or a later rekey. Omit the option or set
+it to zero to retain the default system TCP timeout.
+
 The home directory behind `~` (the default `~/.ssh/config`,
 `~/.ssh/id_ed25519`, `~/.ssh/known_hosts` and `~/.ssh/known_hosts2`, and `~/`
 in `-i`, `IdentityFile`, `UserKnownHostsFile` and `GlobalKnownHostsFile`) and
