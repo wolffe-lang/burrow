@@ -1,0 +1,17 @@
+//! member: false
+
+use deadline
+
+fn main() {
+    // These readings come from a fake process clock. Resolution, a failed
+    // candidate, an early wake and the handshake all keep the original end.
+    let end = 2000
+    assert(deadline.left_at(end, 1000) == 1000)
+    assert(deadline.left_at(end, 1180) == 820)
+    assert(deadline.left_at(end, 1440) == 560)
+    assert(deadline.left_at(end, 1730) == 270)
+    assert(deadline.left_at(end, 1999) == 1, "one millisecond remains before the end")
+    assert(deadline.left_at(end, 2000) == 0, "readiness exactly at the end loses")
+    assert(deadline.left_at(end, 2001) == 0, "a late wake cannot become an unbounded wait")
+    assert(deadline.left_at(end, 3980) == 0, "the first exchange cannot renew the timer")
+}
