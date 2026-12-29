@@ -21,6 +21,8 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+import fakeserver  # noqa: E402
 LIMIT = 1.0
 LATE = 1.28
 WATCH = 2.8
@@ -54,6 +56,19 @@ def listener(backlog=4):
 
 
 @contextlib.contextmanager
+def refusing_port():
+    """A loopback port that answers a connection with a reset."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved:
+        reserved.bind(('127.0.0.1', 0))
+        port = reserved.getsockname()[1]
+        if sys.platform == 'darwin':
+            # macOS drops a SYN for a port that is bound and not listening.
+            reserved.close()
+        # Elsewhere the port stays bound, so no unrelated service can pick it.
+        yield port
+
+
+@contextlib.contextmanager
 def full_queue():
     with listener(1) as (s, port), contextlib.ExitStack() as stack:
         filled = 0
@@ -75,10 +90,31 @@ def full_queue():
         raise Refused('the bounded loopback queue did not saturate')
 
 
+class SlowServer(fakeserver.FakeServer):
+    """The scripted server, holding its answer to each `slow` message type."""
+    def __init__(self, script, slow, **kw):
+        super().__init__(script, **kw)
+        self.slow = slow
+        self.held = []
+
+    def run(self, w):
+        plain = w.send
+
+        def send(payload):
+            if payload[0] in self.slow:
+                self.held.append(payload[0])
+                time.sleep(self.slow[payload[0]])
+            plain(payload)
+        w.send = send
+        super().run(w)
+
+
 class Peer:
     """Supply only SSH identification bytes; never start authentication."""
-    def __init__(self, s, parts):
+    def __init__(self, s, parts, hold=WATCH + 1):
         self.s = s
+        self.hold = hold
+        self.gave_up = None
         self.parts = parts
         self.accepted = self.closed = None
         self.written = 0
@@ -93,7 +129,7 @@ class Peer:
                 self.accepted = time.monotonic()
                 conn.setblocking(False)
                 scheduled = list(self.parts)
-                until = self.accepted + WATCH + 1
+                until = self.accepted + self.hold
                 while time.monotonic() < until:
                     t = time.monotonic()
                     if scheduled and t >= self.accepted + scheduled[0][0]:
@@ -112,13 +148,15 @@ class Peer:
                             self.closed = time.monotonic()
                             return
                         self.received.extend(data)
+            self.gave_up = time.monotonic()
             raise Refused('owned peer did not observe client closure')
         except BaseException as e:
             self.failure = e
 
 
 class Rows:
-    def __init__(self, binary, root, shim):
+    def __init__(self, binary, root, shim, ssh=None):
+        self.ssh = ssh
         self.binary = binary
         self.root = root
         self.shim = shim
@@ -171,10 +209,16 @@ class Rows:
         result = self.evaluate('dns-timeout', 'deadline-stall.invalid', 33491, inject=True)
         if not any(x.startswith('resolve stall ') for x in result[-1]):
             raise Refused('client did not enter the stalled resolver')
-        self.timeout(result, re.compile(rb'connect to host deadline-stall\.invalid port 33491: Connection timed out\r?\n'))
+        self.timeout(result, re.compile(rb'(?m)^burrow: connect to host deadline-stall\.invalid port 33491: Connection timed out\r\n'
+                                        rb'burrow: timeout: name lookup of deadline-stall\.invalid\n\Z'))
 
     def tcp_timeout(self):
         with full_queue() as port:
+            if self.shim is None:
+                # No event log here: the calibrated queue alone holds the connection.
+                self.timeout(self.evaluate('tcp-timeout', '127.0.0.1', port),
+                             re.compile(fr'connect to host 127\.0\.0\.1 port {port}: Connection timed out\r?\n'.encode()))
+                return
             result = self.evaluate('tcp-timeout', 'deadline-backlog.invalid', port, inject=True)
             events = [line.rsplit(' ', 1)[0] for line in result[-1]]
             if events[:2] != ['resolve backlog', 'connect 127.0.0.1']:
@@ -219,18 +263,16 @@ class Rows:
                        re.compile(rb'(?i)(initial key exchange|key exchange|kex)'))
 
     def immediate_refusal(self):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved:
-            # Bound but not listening. No unrelated service can pick this port.
-            reserved.bind(('127.0.0.1', 0))
-            port = reserved.getsockname()[1]
+        with refusing_port() as port:
             elapsed, rc, watched, out, err, _ = self.evaluate('immediate-refusal', '127.0.0.1', port)
         need(not watched and elapsed < .75 and rc == 255 and not out, 'immediate refusal did not finish promptly as 255')
         need(b'Connection refused' in err and b'burrow: connect_refused:' in err and not TIMEOUT.search(err), 'immediate refusal changed category')
 
-    def interrupt_case(self, case, host, port, phase):
-        argv, env, work, events = self.inputs(case, host, port, 8, True)
+    def interrupt_case(self, case, host, port, phase, peer=None):
+        """Ctrl+C once `phase` is entered: an event of the shim, or what `peer` has received."""
+        argv, env, work, events = self.inputs(case, host, port, 8, peer is None)
         master, slave = pty.openpty()
-        original = termios.tcgetattr(slave)
+        original = termios.tcgetattr(master)
         if not original[3] & termios.ISIG or original[6][termios.VINTR] != b'\x03':
             os.close(master); os.close(slave)
             raise Refused('PTY does not generate SIGINT from byte 0x03')
@@ -254,6 +296,10 @@ class Rows:
         code = None
         try:
             def entered():
+                if peer is not None:
+                    line, _, rest = bytes(peer.received).partition(b'\r\n')
+                    # KEXINIT is the first packet: length, padding length, type 20.
+                    return line.startswith(b'SSH-2.0-') and (phase == 'identification' or rest[5:6] == b'\x14')
                 return events.is_file() and any(x.startswith(phase + ' ') for x in events.read_text().splitlines())
             if not wait_until(entered, time.monotonic() + 2):
                 raise Refused(f'{case}: no observed {phase} entry')
@@ -261,7 +307,23 @@ class Rows:
                 raise Refused(f'{case}: child is not the PTY foreground owner')
             t0 = time.monotonic()
             os.write(master, b'\x03')
+            output = bytearray()
+
+            def drain():
+                while len(output) < 4096 and select.select([master], [], [], 0)[0]:
+                    try:
+                        piece = os.read(master, 4096 - len(output))
+                    except OSError as exc:
+                        if exc.errno != errno.EIO:
+                            raise
+                        return
+                    if not piece:
+                        return
+                    output.extend(piece)
+
             def status():
+                # macOS holds an exiting process until its terminal output is read.
+                drain()
                 got, value = os.waitpid(pid, os.WNOHANG)
                 return (got, value) if got else None
             result = wait_until(status, t0 + 1.2)
@@ -269,24 +331,15 @@ class Rows:
             if result:
                 reaped = True
                 code = os.waitstatus_to_exitcode(result[1])
-            after = termios.tcgetattr(slave)
+            drain()
+            # The master, because macOS revokes the slave with its session.
+            after = termios.tcgetattr(master)
             try:
                 foreground = os.tcgetpgrp(master)
             except OSError as exc:
                 if exc.errno not in (errno.ENOTTY, errno.EIO):
                     raise
                 foreground = 0
-            output = bytearray()
-            while len(output) < 4096 and select.select([master], [], [], 0)[0]:
-                try:
-                    piece = os.read(master, 4096 - len(output))
-                except OSError as exc:
-                    if exc.errno != errno.EIO:
-                        raise
-                    break
-                if not piece:
-                    break
-                output.extend(piece)
             print(f'OBSERVE {case} phase={phase} elapsed={elapsed:.3f} exit={code} restored={after == original} foreground_released={foreground == 0} output={bytes(output)!r}', flush=True)
             need(code == -signal.SIGINT and elapsed <= .75 and after == original and foreground == 0 and not TIMEOUT.search(output),
                  f'{case}: Ctrl+C did not promptly interrupt and preserve the terminal')
@@ -299,6 +352,155 @@ class Rows:
                 os.waitpid(pid, 0)
             os.close(slave)
             os.close(master)
+
+    def slow_server(self, case, slow, *extra, script=None, stage='session'):
+        """A complete login against the scripted server, `slow` answers held past the limit."""
+        def session(s, w):
+            time.sleep(LIMIT + .5)
+            w.send(s.to_client(94, fakeserver.string(b'after-deadline\n')))
+            s.finish(w, 7)
+
+        work = self.root / case
+        work.mkdir()
+        key = work / 'id'
+        subprocess.run([str(self.binary.parent / 'burrow-keygen'), '-q', '-t', 'ed25519', '-N', '', '-f', str(key)],
+                       check=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        with SlowServer(script or session, slow, stage=stage) as server:
+            known = work / 'known_hosts'
+            known.write_text(server.host_line())
+            argv = [str(self.binary), '-F', 'none', '-T', '-p', str(server.port), '-l', 'timeout-row', '-i', str(key),
+                    '-o', f'UserKnownHostsFile={known}', '-o', 'GlobalKnownHostsFile=none',
+                    '-o', 'ConnectTimeout=1', *extra, '127.0.0.1', 'true']
+            env = dict(PATH='/usr/bin:/bin', HOME=str(self.home), TMPDIR=str(work), SHELL='/bin/sh', LC_ALL='C')
+            start = time.monotonic()
+            r = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            elapsed = time.monotonic() - start
+        print(f'OBSERVE {case} elapsed={elapsed:.3f} exit={r.returncode} held={server.held} stdout={r.stdout!r} '
+              f'stderr={r.stderr[-300:]!r} server={server.record["error"]}', flush=True)
+        return elapsed, r, server
+
+    def slow_login(self):
+        # 6 SERVICE_ACCEPT, 52 USERAUTH_SUCCESS, 91 OPEN_CONFIRMATION: each
+        # comes later than the whole limit, after the first key exchange.
+        elapsed, r, server = self.slow_server('slow-login', {6: 1.4, 52: 1.4, 91: 1.4})
+        need(server.held == [6, 52, 91], f'the server did not hold all three answers: {server.held}')
+        need(r.returncode == 7 and r.stdout == b'after-deadline\n' and not r.stderr and elapsed >= 5.5,
+             'ConnectTimeout ended a wait after the first key exchange')
+
+    def slow_rekey(self):
+        done = []
+
+        def script(s, w):
+            w.s.settimeout(20)
+            while True:
+                p = w.recv()
+                if p[0] == 192:
+                    w.send(bytes([193]) + p[1:])
+                elif p[0] == 20:
+                    time.sleep(LIMIT + .5)
+                    s.rekex(w, p)
+                    done.append(p[0])
+                elif p[0] == 50:
+                    w.send(bytes([51]) + fakeserver.string(b'publickey') + b'\x00')
+                    return
+
+        _, r, server = self.slow_server('slow-rekey', {}, '-o', 'RekeyLimit=16K', '--test-preauth',
+                                        '--test-traffic=24K', script=script, stage='auth')
+        need(done, f'no slow re-exchange completed: {r.stderr!r}')
+        need(not TIMEOUT.search(r.stderr) and not server.record['error'], 'ConnectTimeout ended a later re-exchange')
+
+    def scoped_address(self):
+        """An IPv6 address with a numeric scope dials with and without the option."""
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(('::1', 0))
+            except OSError as exc:
+                raise Refused(f'no IPv6 loopback: {exc}') from exc
+            s.listen(4)
+            port = s.getsockname()[1]
+            scope = socket.if_nametoindex('lo' if sys.platform == 'linux' else 'lo0')
+            for seconds in (0, 1):
+                peer = Peer(s, ((0, b'not-ssh\r\n' * 2), (.05, b'SSH-1.0-old\r\n')))
+                task = threading.Thread(target=peer.serve, daemon=True)
+                task.start()
+                argv, env, work, _ = self.inputs(f'scoped-address-{seconds}', f'::1%{scope}', port, seconds)
+                r = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+                print(f'OBSERVE scoped-address ConnectTimeout={seconds} exit={r.returncode} stderr={r.stderr!r} '
+                      f'reached={peer.accepted is not None}', flush=True)
+                if not peer.accepted:
+                    # Free the listener for the next pass: the peer thread is still in accept.
+                    socket.create_connection(('::1', port), 2).close()
+                task.join(WATCH + 2)
+                need(b'connect to host' not in r.stderr, f'a scoped address does not connect with ConnectTimeout={seconds}')
+
+    def both(self, case, host, port, peer_parts=None, listening=None, inject=False, hold=WATCH + 1):
+        """The pinned ssh, then burrow, with one argument list: (exit, stderr, seconds, ended by the peer) each."""
+        if self.ssh is None:
+            raise Refused('no pinned ssh was given')
+        got = []
+        for side, program in (('ssh', self.ssh), ('burrow', self.binary)):
+            argv, env, work, _ = self.inputs(f'{case}-{side}', host, port, 1, inject)
+            argv[0] = str(program)
+            peer = task = None
+            if listening is not None:
+                peer = Peer(listening, peer_parts, hold)
+                task = threading.Thread(target=peer.serve, daemon=True)
+                task.start()
+            start = time.monotonic()
+            r = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            elapsed = time.monotonic() - start
+            if task:
+                task.join(hold + WATCH)
+                if task.is_alive() or not peer.accepted:
+                    raise Refused(f'{case}: owned peer incomplete for {side}: {peer.failure!r}')
+            waited_out = peer is not None and peer.gave_up is not None
+            print(f'BYTES {case} side={side} exit={r.returncode} elapsed={elapsed:.3f} '
+                  f'peer_ended_it={str(waited_out).lower()} stdout={r.stdout.hex()} stderr={r.stderr.hex()}', flush=True)
+            need(r.returncode == 255 and not r.stdout, f'{side} did not refuse')
+            got.append((r.stderr, elapsed, waited_out))
+        return got
+
+    def same_line(self, case, port, phrase, tag):
+        (ssh, _, _), (burrow, _, _) = self.both(case, '127.0.0.1', port)
+        where = f'connect to host 127.0.0.1 port {port}'
+        need(ssh == f'ssh: {where}: {phrase}\r\n'.encode(), 'the pinned ssh printed something else')
+        # The same line under burrow's own name, then the line that names the refusal.
+        need(burrow == ssh.replace(b'ssh: ', b'burrow: ', 1) + f'burrow: {tag}: {where}\n'.encode(),
+             "burrow's line differs from the pinned ssh's")
+
+    def ssh_refused(self):
+        with refusing_port() as port:
+            self.same_line('ssh-refused', port, 'Connection refused', 'connect_refused')
+
+    def ssh_connect(self):
+        with full_queue() as port:
+            self.same_line('ssh-connect', port, 'Connection timed out', 'timeout')
+
+    def ssh_banner(self):
+        with listener() as (s, port):
+            (ssh, a, _), (burrow, b, _) = self.both('ssh-banner', '127.0.0.1', port, (), s)
+        phrase = b'Connection timed out during banner exchange'
+        need(ssh == phrase + f'\r\nConnection to 127.0.0.1 port {port} timed out\r\n'.encode(),
+             'the pinned ssh printed something else')
+        # On purpose: once connected, every burrow failure is one line that starts with its name.
+        need(burrow == b'burrow: timeout: ' + phrase + b'\n', "burrow lost the pinned ssh's phrase")
+        need(max(a, b) <= LATE, 'a client passed the limit')
+
+    def ssh_exchange(self):
+        """The pinned ssh 10.0p2 keeps waiting in the key exchange; its manual says the limit covers it."""
+        with listener() as (s, port):
+            (ssh, a, ssh_waited), (burrow, b, burrow_waited) = self.both(
+                'ssh-exchange', '127.0.0.1', port, ((.35, b'SSH-2.0-timeout-fixture\r\n'),), s, hold=6)
+        need(ssh_waited and a >= 5.9 and b'timed out' not in ssh, 'the pinned ssh ended the key exchange by itself')
+        need(not burrow_waited and LIMIT - .12 <= b <= LATE and
+             burrow == b'burrow: timeout: Connection timed out during the initial key exchange\n',
+             'burrow did not end the key exchange at its limit')
+
+    def ssh_lookup(self):
+        """The pinned ssh waits for the resolver (4 s here) whatever the limit."""
+        (ssh, a, _), (_, b, _) = self.both('ssh-lookup', 'deadline-stall.invalid', 33491, inject=True)
+        need(a >= 3.9 and b'Could not resolve hostname' in ssh, 'the pinned ssh limited the name lookup')
+        need(LIMIT - .12 <= b <= LATE, 'burrow did not end the name lookup at its limit')
 
     def delayed_command(self):
         if os.geteuid() == 0:
@@ -333,10 +535,23 @@ class Rows:
         with full_queue() as port:
             self.interrupt_case('ctrl-c-connect', '127.0.0.1', port, 'connect 127.0.0.1')
 
+    def ctrl_c_handshake(self):
+        for phase, parts in (('identification', ()), ('exchange', ((0, b'SSH-2.0-timeout-fixture\r\n'),))):
+            with listener() as (s, port):
+                peer = Peer(s, parts)
+                task = threading.Thread(target=peer.serve, daemon=True)
+                task.start()
+                try:
+                    self.interrupt_case(f'ctrl-c-{phase}', '127.0.0.1', port, phase, peer)
+                finally:
+                    task.join(WATCH + 1.5)
+
 
 CASES = ('immediate-refusal', 'dns-timeout', 'tcp-timeout', 'ordered-budget',
-         'silent-identification', 'trickle-identification', 'initial-exchange', 'ctrl-c')
-ALL = (*CASES, 'delayed-command')
+         'silent-identification', 'trickle-identification', 'initial-exchange', 'ctrl-c',
+         'ctrl-c-handshake', 'slow-login', 'slow-rekey', 'scoped-address')
+SSH_CASES = ('ssh-refused', 'ssh-connect', 'ssh-banner', 'ssh-exchange', 'ssh-lookup')
+ALL = (*CASES, *SSH_CASES, 'delayed-command')
 
 
 def main():
@@ -344,15 +559,18 @@ def main():
     cli.add_argument('--bin', required=True, type=Path)
     cli.add_argument('--work', required=True, type=Path)
     cli.add_argument('--resolver-shim', type=Path)
+    cli.add_argument('--ssh', type=Path, help='the pinned ssh: adds the rows that compare its bytes')
     cli.add_argument('--case', action='append', choices=ALL)
     args = cli.parse_args()
     root = args.work.resolve(strict=True)
     binary = args.bin.resolve(strict=True)
     shim = args.resolver_shim.resolve(strict=True) if args.resolver_shim else None
+    ssh = args.ssh.resolve(strict=True) if args.ssh else None
+    cases = args.case or (CASES + SSH_CASES if ssh else CASES)
     failures, refused = [], []
     with tempfile.TemporaryDirectory(dir=root, prefix='connect-timeout-') as tmp:
-        rows = Rows(binary, Path(tmp), shim)
-        for name in args.case or CASES:
+        rows = Rows(binary, Path(tmp), shim, ssh)
+        for name in cases:
             try:
                 getattr(rows, name.replace('-', '_'))()
             except AssertionError as exc:
@@ -363,7 +581,7 @@ def main():
                 print(f'REFUSED {name}: {exc}', flush=True)
             else:
                 print(f'PASS {name}', flush=True)
-    print(f'CONNECT-TIMEOUT rows={(len(args.case) if args.case else len(CASES))} failed={",".join(failures) or "none"} refused={",".join(refused) or "none"}', flush=True)
+    print(f'CONNECT-TIMEOUT rows={len(cases)} failed={",".join(failures) or "none"} refused={",".join(refused) or "none"}', flush=True)
     return 75 if refused else int(bool(failures))
 
 
