@@ -368,6 +368,30 @@ def hostile_eow_stops_input():
     return f"{before[0]} bytes before the request, none in the 2 s after; output written, exit 0"
 
 
+@row
+def connect_timeout():
+    """tools/check-connect-timeout.py: ConnectTimeout is one limit from the name
+    lookup to the end of the first key exchange, its text beside the pinned
+    ssh's, and nothing after that exchange is limited by it. A small library
+    built here stalls the lookup; it is loaded into the clients only."""
+    work = WORK / "connect-timeout"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    shim = work / "resolver.so"
+    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+                    str(ROOT / "tools/timeout-resolver-fixture.c"), "-ldl", "-o", str(shim)], check=True, timeout=60)
+    r = subprocess.run([sys.executable, "-I", str(ROOT / "tools/check-connect-timeout.py"), "--bin", str(BIN),
+                        "--work", str(work), "--resolver-shim", str(shim), "--ssh", str(oraclelib.SSH)],
+                       capture_output=True, text=True, timeout=300)
+    for line in r.stdout.splitlines():
+        # A row's own PASS or FAIL stays inside this row's report.
+        print("  " + line, flush=True)
+    verdict = r.stdout.splitlines()[-1] if r.stdout else tail(r.stderr.encode())
+    check(r.returncode == 0, f"exit {r.returncode}: {verdict}")
+    return verdict
+
+
 def main():
     global BIN
     ap = argparse.ArgumentParser()
