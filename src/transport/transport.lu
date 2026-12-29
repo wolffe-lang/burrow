@@ -344,14 +344,15 @@ fn note_initial_timeout(mut c: Conn) {
 // Buffered progress has the same end as I/O. In particular neither a packet
 // already in the buffer nor a successful read at the end renews the budget.
 fn guard_initial(mut c: Conn) -> () ! refuse.Refusal {
-    if c.initial_end_ms > 0 && deadline.left_at(c.initial_end_ms, time_now_ms()) == 0 {
+    if c.initial_end_ms > 0 && deadline.expired_at(c.initial_end_ms, time_now_ms()) {
         note_initial_timeout(mut c)
         return timeout
     }
 }
 
 fn read_opening(mut c: Conn, max: int) -> List[byte] ! refuse.Refusal {
-    let got = net.read_bytes_until(mut c.sock, max, time.Instant { ms: c.initial_end_ms }) else |e| match e {
+    let end = time.Instant { ms: c.initial_end_ms }
+    let got = net.read_bytes_until(mut c.sock, max, end) else |e| match e {
         closed => {
             note(mut c, "the server closed the connection")
             return closed
@@ -409,7 +410,8 @@ fn fill(mut c: Conn) -> () ! refuse.Refusal {
 }
 
 fn send_opening(mut c: Conn, bytes: List[byte]) -> () ! refuse.Refusal {
-    net.write_bytes_until(mut c.sock, bytes, time.Instant { ms: c.initial_end_ms }) else |e| match e {
+    let end = time.Instant { ms: c.initial_end_ms }
+    net.write_bytes_until(mut c.sock, bytes, end) else |e| match e {
         closed => {
             note(mut c, "the server closed the connection")
             return closed

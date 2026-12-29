@@ -41,6 +41,7 @@ use auth
 use channel
 use clientdial
 use config
+use deadline
 use keyfile
 use refuse
 use session
@@ -213,7 +214,7 @@ fn dial_client(opts: transport.Options, bounded: bool) -> transport.Conn ! refus
     }
     // Config bounds ConnectTimeout to a day. Read the clock once before the
     // first lookup, then hand the same end to the TCP dial and the transport.
-    let end = time_now_ms() + opts.timeout_ms
+    let end = deadline.start_at(time_now_ms(), opts.timeout_ms)
     let sock = clientdial.connect(opts.host, opts.port, end)?
     transport.client_socket(take sock, opts, end)
 }

@@ -2,10 +2,21 @@
 //!
 //! Time left before an absolute process-monotonic end, in milliseconds.
 
+/// A positive configured duration starts one clock. The caller bounds the
+/// duration before it gets here and keeps the end, never resetting it.
+pub fn start_at(now: int, within: int) -> int {
+    now + within
+}
+
+/// Equality is expired: a ready operation does not win at the end.
+pub fn expired_at(end: int, now: int) -> bool {
+    now >= end
+}
+
 /// A zero result is expiry, not an unbounded wait. Accept the clock reading
 /// explicitly so every handoff and the equality boundary can be tested.
 pub fn left_at(end: int, now: int) -> int {
-    if now >= end {
+    if expired_at(end, now) {
         return 0
     }
     end - now
