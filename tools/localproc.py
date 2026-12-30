@@ -109,7 +109,7 @@ def feed(stream, data):
 
 
 def deliver(pid, name):
-    if type(pid) is not int or pid <= 0 or name not in ("TERM", "KILL"):
+    if type(pid) is not int or pid <= 0 or name not in ("HUP", "QUIT", "TERM", "KILL"):
         raise OwnershipError("invalid individual signal invocation")
     r = subprocess.run(["/bin/kill", "-" + name, str(pid)], capture_output=True, text=True)
     if r.returncode:

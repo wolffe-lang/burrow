@@ -710,6 +710,94 @@ def local_tty_restore():
     return "after ~. (exit 255, closed CR LF) and a refused pty (255)"
 
 
+def local_tty_signal(name):
+    """Send one signal to the guarded, direct client, after a remote readiness marker."""
+    import pty
+    import select
+    import signal
+    import termios
+
+    sig = getattr(signal, "SIG" + name)
+    script = ("stty -echo; printf 'signal-ready\\n'; IFS= read -r word; "
+              "test \"$word\" = continue || exit 91; printf 'signal-finished\\n'")
+    argv = ([str(L.bin / "burrow")] + L.files() + ["-p", str(L.port), "-l", L.user, "-tt", "127.0.0.1",
+            "exec /bin/sh -c " + shlex.quote(script)])
+    for ignored in (False, True):
+        def disposition():
+            signal.signal(sig, signal.SIG_IGN if ignored else signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {sig})
+
+        master, slave = pty.openpty()
+        child = None
+        got = b""
+        sent = []
+
+        def receipt(event):
+            L.lifecycle.append(dict(event, role="signal-client"))
+            if event.get("event") == "signal":
+                sent.append((event.get("pid"), event.get("signal")))
+
+        try:
+            odd_modes(slave)
+            before = termios.tcgetattr(slave)
+            # The PTY is local stdin, stdout and stderr; it does not become
+            # a controlling terminal, so only our explicit send can end the
+            # client. Keep the slave open until after wait and mode checks.
+            proc = subprocess.Popen(argv, env=L.env({"TERM": "xterm"}), stdin=slave, stdout=slave, stderr=slave,
+                                    start_new_session=True, preexec_fn=disposition)
+            child = localproc.OwnedChild(proc, receipt)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                ready = select.select([master], [], [], 0.05)[0]
+                if ready:
+                    got += os.read(master, 4096)
+                    check(len(got) < 65536, "oversize signal transcript")
+                if not sent and b"signal-ready\r\n" in got and proc.poll() is None:
+                    check(not termios.tcgetattr(slave)[3] & termios.ICANON, "local terminal was not raw")
+                    child.signal(name)
+                    if ignored:
+                        try:
+                            proc.wait(timeout=0.25)
+                        except subprocess.TimeoutExpired:
+                            os.write(master, b"continue\n")
+                if not ready and proc.poll() is not None:
+                    break
+            check(proc.poll() is not None, f"{name}: client did not end; transcript {got[-300:]!r}")
+            rc = child.wait()
+            after = termios.tcgetattr(slave)
+            check(sent == [(child.pid, name)], f"{name}: no single send to the recorded client: {sent!r}")
+        finally:
+            try:
+                if child is not None and child.proc.returncode is None:
+                    child.stop()
+            finally:
+                os.close(master)
+                os.close(slave)
+        restored(f"local {name}", (rc, got, before, after))
+        detail = f"{name} {'ignored' if ignored else 'default'}: client exit {rc}; transcript {got[-300:]!r}"
+        diagnostic = f"burrow: ended by signal {int(sig)}".encode()
+        if ignored:
+            check(rc == 0 and b"signal-finished\r\n" in got and diagnostic not in got, detail)
+        else:
+            check(rc == 255 and diagnostic in got and b"signal-finished" not in got, detail)
+    return f"default {name} ends the session; ignored {name} lets the command finish; terminal restored"
+
+
+@row
+def local_tty_inherited_hup():
+    return local_tty_signal("HUP")
+
+
+@row
+def local_tty_inherited_term():
+    return local_tty_signal("TERM")
+
+
+@row
+def local_tty_inherited_quit():
+    return local_tty_signal("QUIT")
+
+
 @row
 def local_tty_winch():
     """The terminal resized mid-session: the remote pty follows."""
