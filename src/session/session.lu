@@ -154,7 +154,7 @@ fn go_raw(mut t: Tty) {
     // In particular, a hang-up inherited from nohup must stay ignored.
     let inherited = signal.ignored() else 0
     let ends = enders()
-    let watched = ends - (ends & inherited)
+    let watched = (ends - (ends & inherited)) | signal.reload()
     if watched != 0 {
         signal.listen(watched) else { return }
     }
