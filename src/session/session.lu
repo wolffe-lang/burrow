@@ -25,7 +25,8 @@
 //! (`term.restore_at_exit`) and put back by `restore` when the session
 //! ends, however it ends: TERM, HUP and QUIT, whose default would end the
 //! process with no code run, are listened for while the terminal is raw
-//! and end the session (exit 255) after the terminal is put back. Each change of the local window's size (the
+//! unless ignored when the client started. They end the session (exit 255)
+//! after the terminal is put back. Each change of the local window's size (the
 //! host's `signal.resize()` to the foreground group) is sent as a
 //! `window-change` while the pty is held.
 //!
@@ -110,13 +111,14 @@ pub struct Local {
 /// (`~.` writes its own).
 pub struct Tty {
     raw: bool,
+    watched: int,
     saved: term.Mode,
     closed: bool,
 }
 
 /// A terminal not yet touched.
 pub fn untouched() -> Tty {
-    Tty { raw: false, saved: term.unpack(0), closed: false }
+    Tty { raw: false, watched: 0, saved: term.unpack(0), closed: false }
 }
 
 // The mode the local terminal is held in while a session runs on a pty:
@@ -149,20 +151,35 @@ fn go_raw(mut t: Tty) {
     let tty = fs.stdin()
     let saved = term.mode(tty) else { return }
     term.restore_at_exit(tty, saved, List[byte]()) else {}
-    signal.listen(enders()) else { return }
-    term.set_mode(tty, session_mode(saved)) else { return }
+    // In particular, a hang-up inherited from nohup must stay ignored.
+    let inherited = signal.ignored() else 0
+    let ends = enders()
+    let watched = ends - (ends & inherited)
+    if watched != 0 {
+        signal.listen(watched) else { return }
+    }
+    term.set_mode(tty, session_mode(saved)) else {
+        if watched != 0 {
+            signal.reset(watched) else {}
+        }
+        return
+    }
+    t.watched = watched
     t.saved = saved
     t.raw = true
 }
 
 /// The local terminal put back as it was found, once: after the session's
 /// end, before anything is written about it, or when the server refuses
-/// the pty. TERM, HUP and QUIT have their defaults again.
+/// the pty. Restore only the signal dispositions changed by `go_raw`.
 pub fn restore(mut t: Tty) {
     if t.raw {
         t.raw = false
         term.set_mode(fs.stdin(), t.saved) else {}
-        signal.reset(enders()) else {}
+        if t.watched != 0 {
+            signal.reset(t.watched) else {}
+            t.watched = 0
+        }
     }
 }
 
@@ -249,7 +266,7 @@ fn sock_ready(c: transport.Conn, ms: int) -> bool ! refuse.Refusal {
 fn stdin_ready(ms: int, mut flow: Flow) -> bool ! refuse.Refusal {
     var files = List[fs.File]()
     (mut files).push(fs.stdin())
-    let set = if flow.raw then signal.resize() | enders() else signal.resize()
+    let set = signal.resize() | flow.watched
     let w = signal.wait_fds(files, set, ms) else { return io }
     if w.meaning == signal.resize() {
         flow.winch = true
@@ -269,6 +286,7 @@ pub struct Flow {
     stdin_open: bool,
     tty_in: bool,
     raw: bool,
+    watched: int,
     ended: int,
     winch: bool,
     escapes: bool,
@@ -523,8 +541,8 @@ fn turn_once(
     mut waiter: poll.Waiter,
     mut wk: WaitKeys,
 ) -> () ! refuse.Refusal {
-    if flow.raw {
-        let m = signal.poll(enders()) else 0
+    if flow.watched != 0 {
+        let m = signal.poll(flow.watched) else 0
         if m != 0 {
             flow.ended = m
             return
@@ -572,7 +590,7 @@ fn turn_once(
     }
     if wk.ok {
         let set = if flow.raw {
-            signal.resize() | enders()
+            signal.resize() | flow.watched
         } else if ch.pty_ok && flow.tty_in {
             signal.resize()
         } else {
@@ -720,6 +738,7 @@ pub fn run(
         stdin_open: true,
         tty_in: tty_in,
         raw: t.raw,
+        watched: t.watched,
         ended: 0,
         winch: false,
         escapes: plan.pty && plan.escape >= 0,
