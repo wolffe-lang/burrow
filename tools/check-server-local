@@ -329,6 +329,7 @@ def local_log():
 # is no pinned ssh on a host without the container, so these rows hold burrow to fixed facts, not to ssh's bytes:
 # the session's shell is /bin/sh with the scratch HOME (Local.env), and every command is given.
 CLOSED_COOKED = b"Connection to 127.0.0.1 closed.\r\r\n"
+PTY_PATH = rb"/dev/(?:tty[^\s]+|pts/[0-9]+)"
 
 
 def _ctty():
@@ -648,7 +649,7 @@ def local_tty_command():
     terminal left as found."""
     r = on_terminal(["-t", "127.0.0.1", 'tty; echo "TERM=$TERM"; stty size; exit 3'], rows=33, cols=97)
     check(r[0] == 3, f"exit {r[0]}, transcript {r[1][-300:]!r}")
-    check(re.fullmatch(rb"/dev/tty\S+\r\nTERM=xterm\r\n33 97\r\n" + re.escape(CLOSED_COOKED), r[1]) is not None,
+    check(re.fullmatch(PTY_PATH + rb"\r\nTERM=xterm\r\n33 97\r\n" + re.escape(CLOSED_COOKED), r[1]) is not None,
           f"transcript {r[1][-300:]!r}")
     restored("-t", r)
     name = r[1].split(b"\r\n")[0].decode()
@@ -682,7 +683,9 @@ def local_tty_pipe():
     check(t[0] == 0 and b"Pseudo-terminal will not be allocated because stdin is not a terminal." in t[1]
           and b"not a tty" in t[1], f"-t: exit {t[0]}, transcript {t[1][-300:]!r}")
     tt = on_terminal(["-tt", "127.0.0.1", "tty; exit 0"], stdin_data=b"")
-    check(tt[0] == 0 and re.search(rb"/dev/tty\S+", tt[1]) is not None and tt[1].endswith(CLOSED_COOKED),
+    # The local output PTY is still cooked when stdin is a pipe; it can
+    # add a CR to the remote PTY's CRLF before the closing line.
+    check(tt[0] == 0 and re.fullmatch(PTY_PATH + rb"\r\r?\n" + re.escape(CLOSED_COOKED), tt[1]) is not None,
           f"-tt: exit {tt[0]}, transcript {tt[1][-300:]!r}")
     return "-t: not a tty; -tt: a pty"
 
